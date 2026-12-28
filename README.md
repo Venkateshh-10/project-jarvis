@@ -1,8 +1,43 @@
-# Project Jarvis — Personal Android Agent
+<div align="center">
+  <img src="docs/assets/jarvis-hero.svg" alt="Project JARVIS — personal intelligence and native execution" width="100%" />
+  <h1>Project JARVIS</h1>
+  <p><strong>A local-first, voice-driven personal Android agent backed by Rust and Kotlin.</strong></p>
+</div>
 
-An offline-first, Rust-backed personal Android agent designed for maximum legitimate capability, deterministic low-latency execution, strict owner control, and on-device diagnostics.
+<div align="center">
+  <code>ANDROID ARM64</code> &nbsp; <code>RUST + KOTLIN</code> &nbsp; <code>LOCAL-FIRST</code> &nbsp; <code>OWNER-CONTROLLED</code>
+  <p>
+    <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+    <a href="docs/SETUP_AND_BUILD.md">Setup</a> ·
+    <a href="docs/FEATURE_MATRIX.md">Capabilities</a> ·
+    <a href="docs/BENCHMARKS.md">Benchmarks</a> ·
+    <a href="docs/SECURITY.md">Security</a>
+  </p>
+</div>
 
-> **Engineering honesty rule:** No feature is marked `Real-device verified` without actual real-device evidence on the target hardware (Redmi Note 14 Pro+ 5G). See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md) for the exact verified status of every subsystem.
+## Purpose
+
+JARVIS is a personal automation engine designed to interpret instructions, select the fastest permitted execution path, act across compatible Android apps, and verify the outcome. Routine commands favor deterministic native execution; model-assisted reasoning is available for more complex requests.
+
+> [!IMPORTANT]
+> **Active development.** Performance and functionality evidence from the Android emulator is not proof of universal app compatibility or real-device performance. The Redmi Note 14 Pro+ 5G and HyperOS acceptance suite remains a separate milestone. Consult the [feature readiness matrix](docs/FEATURE_MATRIX.md) and [benchmark report](docs/BENCHMARKS.md) for the current verified scope.
+
+## Architecture at a glance
+
+![Agent execution model: input, intelligence selection, owner authorization, Android execution, and outcome verification](docs/assets/jarvis-agent-flow.svg)
+
+The architecture separates interpretation from execution, authorization and verification. Read the [full architecture](docs/ARCHITECTURE.md) for data flow and cancellation states.
+
+## Build and performance evidence
+
+| Area | Evidence |
+| --- | --- |
+| Deterministic execution | Rust routing and Android native capability adapters |
+| Offline inference and voice | Emulator test results and model configuration in the benchmark report |
+| Responsiveness | Measured routing, first routine action and cancellation latency; device testing remains separate |
+| Universal app use | General-purpose agent loop under development; app-specific compatibility requires testing |
+
+[See measured results and limitations →](docs/BENCHMARKS.md)
 
 ## Highlights
 
@@ -16,7 +51,7 @@ An offline-first, Rust-backed personal Android agent designed for maximum legiti
   6. Shizuku elevated operations (when owner-authorized)
   7. Authenticated ADB (development/approved operations only)
 - **Cascading Intelligence (Never Waste an LLM Call)** —
-  - **Level 0 (Rust Deterministic):** Command grammar, EN/Tamil/Tanglish alias resolution, fuzzy matching, cached workflows — zero LLM calls.
+  - **Level 0 (Rust Deterministic):** English-first command grammar and alias resolution, fuzzy matching, cached workflows — zero LLM calls.
   - **Level 1 (Lightweight Local ML):** Intent/entity extraction, embeddings, OCR, offline STT/VAD adapters.
   - **Level 2 (Local LLM):** Lazy-loaded, resource-budgeted adapter for quantized Gemma/Qwen/Phi runtimes (LiteRT-LM / ONNX Runtime / llama.cpp).
   - **Level 3 (Cloud Gateway):** Optional opt-in OpenAI-compatible provider with redaction, cost caps, timeouts, and failover.
@@ -31,7 +66,7 @@ An offline-first, Rust-backed personal Android agent designed for maximum legiti
 | --- | --- |
 | `rust/crates/jarvis-core` | Shared types, capability profiles, receipts, redaction, device metadata |
 | `rust/crates/jarvis-policy` | Independent authorization kernel, risk tiers, tokens, prompt-injection fence, emergency stop |
-| `rust/crates/jarvis-router` | Level 0 deterministic grammar (English / Tamil / Tanglish), fuzzy matching, cascading router |
+| `rust/crates/jarvis-router` | Level 0 deterministic grammar (English-first), fuzzy matching, cascading router |
 | `rust/crates/jarvis-workflow` | Workflow DAG engine, preconditions/postconditions, simulation, checkpoints, repair & versioning |
 | `rust/crates/jarvis-scheduler` | Priority queue, parallel DAG scheduler, conflict detection, circuit breaker, idempotency |
 | `rust/crates/jarvis-memory` | Local memory store schema, FTS5 search, aliases, routines, migration & encrypted backup format |

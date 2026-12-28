@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="380" viewBox="0 0 1280 380" role="img" aria-labelledby="title desc">
+  <title id="title">JARVIS agent execution model</title>
+  <desc id="desc">Input feeds deterministic or model-based interpretation, independent authorization, permitted Android execution, and outcome verification. Verified results are returned, and failed outcomes may trigger replanning.</desc>
+  <defs>
+    <linearGradient id="panel" x2="1" y2="1"><stop stop-color="#0A101A"/><stop offset="1" stop-color="#122336"/></linearGradient>
+    <marker id="arr" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#5BE6F7"/></marker>
+  </defs>
+  <rect x="1" y="1" width="1278" height="378" rx="20" fill="url(#panel)" stroke="#31566D"/>
+  <g font-family="Arial, Helvetica, sans-serif">
+    <text x="36" y="44" fill="#F0F8FF" font-size="24" font-weight="700">How the agent is designed to work</text>
+    <text x="36" y="68" fill="#8DA9BB" font-size="14">A deterministic fast path, model-assisted planning when needed, and a separate owner-authorization boundary.</text>
+    <g font-size="12" font-weight="700" letter-spacing="1.4" fill="#5BE6F7">
+      <text x="36" y="104">01  INPUT</text><text x="264" y="104">02  INTELLIGENCE</text><text x="555" y="104">03  AUTHORIZATION</text><text x="791" y="104">04  EXECUTION</text><text x="1040" y="104">05  VERIFY</text>
+    </g>
+    <g stroke="#345A70" fill="#111F2D" stroke-width="1.2">
+      <rect x="36" y="120" width="192" height="146" rx="12"/>
+      <rect x="264" y="120" width="257" height="146" rx="12"/>
+      <rect x="555" y="120" width="202" height="146" rx="12" fill="#122B35" stroke="#48B7BB"/>
+      <rect x="791" y="120" width="215" height="146" rx="12"/>
+      <rect x="1040" y="120" width="204" height="146" rx="12"/>
+    </g>
+    <g fill="#F4FAFF" font-size="19" font-weight="700"><text x="52" y="153">Speak or type</text><text x="280" y="153">Choose fast path</text><text x="571" y="153">Policy gate</text><text x="807" y="153">Native Android</text><text x="1056" y="153">Check outcome</text></g>
+    <g fill="#A5BECE" font-size="14">
+      <text x="52" y="184">Wake word / STT</text><text x="52" y="205">Text / event</text><text x="52" y="226">Context</text>
+      <text x="280" y="184">L0 · Rules / workflows</text><text x="280" y="205">L1 · Local ML / OCR</text><text x="280" y="226">L2 · Local LLM</text><text x="280" y="247">L3 · Optional cloud</text>
+      <text x="571" y="184">Typed tool request</text><text x="571" y="205">Owner permission</text><text x="571" y="226">Emergency stop</text>
+      <text x="807" y="184">APIs / intents / MCP</text><text x="807" y="205">Accessibility / OCR</text><text x="807" y="226">Authorized Shizuku</text>
+      <text x="1056" y="184">Observed result</text><text x="1056" y="205">Receipt / response</text><text x="1056" y="226">Replan if needed</text>
+    </g>
+    <g stroke="#5BE6F7" stroke-width="1.6" fill="none" marker-end="url(#arr)"><path d="M232 193H257"/><path d="M525 193H548"/><path d="M761 193H784"/><path d="M1010 193H1033"/></g>
+    <path d="M1142 270V313H392V272" fill="none" stroke="#5B9AB4" stroke-dasharray="6 5" marker-end="url(#arr)"/>
+    <rect x="620" y="301" width="293" height="26" rx="13" fill="#152B3B" stroke="#345A70"/>
+    <text x="766.5" y="318" fill="#A6D9E4" text-anchor="middle" font-size="11" font-family="monospace" letter-spacing="1">REPLAN / VERIFIED FEEDBACK</text>
+    <text x="36" y="352" fill="#7896A9" font-size="12">Architecture overview • Implementation and device-specific verification status are documented in the feature matrix.</text>
+  </g>
+</svg>
