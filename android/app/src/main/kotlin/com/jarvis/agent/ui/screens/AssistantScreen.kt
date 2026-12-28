@@ -144,14 +144,12 @@ fun AssistantScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("en-IN" to "EN", "ta-IN" to "தமிழ்").forEach { (tag, label) ->
-                            FilterChip(
-                                selected = localeTag == tag,
-                                onClick = { voiceEngine.setLocale(tag) },
-                                label = { Text(label, fontSize = 10.sp) },
-                                modifier = Modifier.height(24.dp)
-                            )
-                        }
+                        FilterChip(
+                            selected = true,
+                            onClick = { voiceEngine.setLocale("en-IN") },
+                            label = { Text("EN", fontSize = 10.sp) },
+                            modifier = Modifier.height(24.dp)
+                        )
                     }
                 }
                 VoiceWaveform(active = voiceState == VoiceState.LISTENING, stopped = isStopped, rmsLevel = rmsLevel)
@@ -248,7 +246,7 @@ fun AssistantScreen(
             OutlinedTextField(
                 value = commandText,
                 onValueChange = { commandText = it },
-                placeholder = { Text("EN / Tamil / Tanglish...", fontSize = 13.sp, maxLines = 1) },
+                placeholder = { Text("Type English command...", fontSize = 13.sp, maxLines = 1) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp)

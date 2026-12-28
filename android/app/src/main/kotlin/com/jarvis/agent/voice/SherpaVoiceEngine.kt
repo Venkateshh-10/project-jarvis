@@ -22,23 +22,55 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.sqrt
 
+data class OfflineTtsResult(
+    val ok: Boolean,
+    val samples: FloatArray,
+    val sampleRate: Int,
+    val ttfaMs: Long,
+    val totalMs: Long,
+    val cancelled: Boolean,
+    val message: String
+)
+
+data class WakeDetectionResult(
+    val detected: Boolean,
+    val keyword: String,
+    val elapsedMs: Long
+)
+
 /**
- * 100% offline Sherpa-ONNX voice pipeline (no Google Services, no network required):
- * - Offline KeywordSpotter (wake word detection on raw 16 kHz PCM)
- * - Offline OnlineRecognizer (streaming Zipformer STT on raw 16 kHz PCM)
- * - Offline OfflineTts (Piper VITS neural synthesis with AudioTrack PCM playback & instant barge-in)
+ * 100% offline English Sherpa-ONNX 2.0.4 voice pipeline:
+ * - Pre-warmable KeywordSpotter (zipformer2 3.3M int8 wake word on raw 16 kHz PCM)
+ * - Pre-warmable OnlineRecognizer (streaming Zipformer EN 20M int8 STT on raw 16 kHz PCM)
+ * - Pre-warmable OfflineTts (lexicon-based VITS `vits-ljs`) with streaming callback TTFA & instant barge-in
+ * - Linear resampler so any 22.05 kHz / 48 kHz PCM feeds cleanly into 16 kHz STT/KWS
  */
 class SherpaVoiceEngine(private val context: Context) {
 
+    @Volatile
     private var recognizer: OnlineRecognizer? = null
+
+    @Volatile
     private var keywordSpotter: KeywordSpotter? = null
+
+    @Volatile
     private var offlineTts: OfflineTts? = null
+
+    @Volatile
     private var activeTrack: AudioTrack? = null
+
     private var captureThread: Thread? = null
     private val capturing = AtomicBoolean(false)
     private val stopTts = AtomicBoolean(false)
+
+    @Volatile
+    var lastError: String? = null
+        private set
+
+    var numThreads: Int = 4
 
     fun voiceModelsRoot(): File =
         context.getExternalFilesDir("voice")?.takeIf { it.exists() }
@@ -48,7 +80,7 @@ class SherpaVoiceEngine(private val context: Context) {
         val sttOk = findSttDir() != null
         val kwsOk = findKwsDir() != null
         val ttsOk = findTtsDir() != null
-        return "Sherpa-ONNX 2.0.4: STT=${if (sttOk) "READY" else "NO_MODEL"} | KWS=${if (kwsOk) "READY" else "NO_MODEL"} | TTS=${if (ttsOk) "READY" else "NO_MODEL"}"
+        return "Sherpa-ONNX 2.0.4 (EN, threads=$numThreads): STT=${if (sttOk) "READY" else "NO_MODEL"} | KWS=${if (kwsOk) "READY" else "NO_MODEL"} | TTS=${if (ttsOk) "READY" else "NO_MODEL"}"
     }
 
     private fun findSubdir(prefix: String): File? {
@@ -64,10 +96,12 @@ class SherpaVoiceEngine(private val context: Context) {
     fun findKwsDir(): File? = findSubdir("sherpa-onnx-kws-zipformer")
     fun findTtsDir(): File? = findSubdir("vits-ljs") ?: findSubdir("vits-")
 
-    @Volatile
-    var lastError: String? = null
-        private set
+    /** Pre-warms STT, KWS, and TTS once so interactive voice turns skip cold load overhead. */
+    suspend fun prewarmAll(): Triple<Boolean, Boolean, Boolean> = withContext(Dispatchers.IO) {
+        Triple(ensureRecognizerLoaded(), ensureKwsLoaded(), ensureTtsLoaded())
+    }
 
+    @Synchronized
     fun ensureRecognizerLoaded(): Boolean {
         if (recognizer != null) return true
         val dir = findSttDir() ?: run { lastError = "STT dir missing"; return false }
@@ -93,7 +127,7 @@ class SherpaVoiceEngine(private val context: Context) {
                         joiner = join.absolutePath
                     ),
                     tokens = tokens.absolutePath,
-                    numThreads = 2,
+                    numThreads = numThreads,
                     debug = false,
                     modelType = "zipformer"
                 ),
@@ -108,6 +142,7 @@ class SherpaVoiceEngine(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun ensureKwsLoaded(): Boolean {
         if (keywordSpotter != null) return true
         val dir = findKwsDir() ?: run { lastError = "KWS dir missing"; return false }
@@ -134,11 +169,13 @@ class SherpaVoiceEngine(private val context: Context) {
                         joiner = join.absolutePath
                     ),
                     tokens = tokens.absolutePath,
-                    numThreads = 1,
+                    numThreads = 2,
                     debug = false,
                     modelType = "zipformer2"
                 ),
-                keywordsFile = kwFile.absolutePath
+                keywordsFile = kwFile.absolutePath,
+                keywordsScore = 1.5f,
+                keywordsThreshold = 0.2f
             )
             keywordSpotter = KeywordSpotter(assetManager = null, config = config)
             true
@@ -148,6 +185,7 @@ class SherpaVoiceEngine(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun ensureTtsLoaded(): Boolean {
         if (offlineTts != null) return true
         val dir = findTtsDir() ?: run { lastError = "TTS dir missing"; return false }
@@ -165,7 +203,7 @@ class SherpaVoiceEngine(private val context: Context) {
                         lexicon = if (lexicon.exists()) lexicon.absolutePath else "",
                         tokens = tokens.absolutePath
                     ),
-                    numThreads = 2,
+                    numThreads = numThreads,
                     debug = false
                 )
             )
@@ -177,17 +215,79 @@ class SherpaVoiceEngine(private val context: Context) {
         }
     }
 
-    /** Runs offline streaming STT on raw PCM float samples (for deterministic file/test verification & live mic). */
+    /** Runs offline wake-word detection on raw 16 kHz float PCM samples. */
+    suspend fun detectWakeWordPcm(
+        samples16k: FloatArray,
+        customKeywordsBpe: String? = null
+    ): WakeDetectionResult = withContext(Dispatchers.IO) {
+        if (!ensureKwsLoaded()) return@withContext WakeDetectionResult(false, "", 0L)
+        val kws = keywordSpotter ?: return@withContext WakeDetectionResult(false, "", 0L)
+        val t0 = System.nanoTime()
+        val stream = if (!customKeywordsBpe.isNullOrBlank()) {
+            kws.createStream(customKeywordsBpe)
+        } else {
+            kws.createStream()
+        }
+        try {
+            // Feed in realistic 100ms chunks + trailing silence pad so final frames flush.
+            val chunk = 1600
+            var offset = 0
+            while (offset < samples16k.size) {
+                val end = (offset + chunk).coerceAtMost(samples16k.size)
+                stream.acceptWaveform(samples16k.copyOfRange(offset, end), SAMPLE_RATE)
+                while (kws.isReady(stream)) {
+                    kws.decode(stream)
+                    val hit = kws.getResult(stream).keyword
+                    if (hit.isNotBlank()) {
+                        return@withContext WakeDetectionResult(true, hit, (System.nanoTime() - t0) / 1_000_000L)
+                    }
+                }
+                offset = end
+            }
+            stream.acceptWaveform(FloatArray(6400), SAMPLE_RATE)
+            stream.inputFinished()
+            while (kws.isReady(stream)) {
+                kws.decode(stream)
+                val hit = kws.getResult(stream).keyword
+                if (hit.isNotBlank()) {
+                    return@withContext WakeDetectionResult(true, hit, (System.nanoTime() - t0) / 1_000_000L)
+                }
+            }
+            WakeDetectionResult(false, "", (System.nanoTime() - t0) / 1_000_000L)
+        } finally {
+            stream.release()
+        }
+    }
+
+    /** Runs offline streaming STT on raw 16 kHz PCM float samples (chunked identically to live mic). */
     suspend fun transcribePcmSamples(samples: FloatArray): Pair<String, Long> = withContext(Dispatchers.IO) {
         if (!ensureRecognizerLoaded()) return@withContext "" to 0L
         val rec = recognizer ?: return@withContext "" to 0L
         val t0 = System.nanoTime()
         val stream = rec.createStream()
         try {
-            stream.acceptWaveform(samples, SAMPLE_RATE)
+            // Pad silence around short utterances and track text across endpoint resets.
+            stream.acceptWaveform(FloatArray(8000), SAMPLE_RATE)
+            var offset = 0
+            val chunk = 1600
+            val segments = mutableListOf<String>()
+            while (offset < samples.size) {
+                val end = (offset + chunk).coerceAtMost(samples.size)
+                stream.acceptWaveform(samples.copyOfRange(offset, end), SAMPLE_RATE)
+                while (rec.isReady(stream)) rec.decode(stream)
+                if (rec.isEndpoint(stream)) {
+                    val seg = rec.getResult(stream).text.trim()
+                    if (seg.isNotEmpty()) segments += seg
+                    rec.reset(stream)
+                }
+                offset = end
+            }
+            stream.acceptWaveform(FloatArray(12800), SAMPLE_RATE)
             stream.inputFinished()
             while (rec.isReady(stream)) rec.decode(stream)
-            val text = rec.getResult(stream).text.trim()
+            val tail = rec.getResult(stream).text.trim()
+            if (tail.isNotEmpty()) segments += tail
+            val text = segments.joinToString(" ").trim()
             val ms = (System.nanoTime() - t0) / 1_000_000L
             text to ms
         } finally {
@@ -195,30 +295,74 @@ class SherpaVoiceEngine(private val context: Context) {
         }
     }
 
-    /** Synthesizes speech 100% offline with Piper VITS and returns (sampleCount, sampleRate, synthMs, ttfaMs). */
+    /** Synthesizes speech offline with callback-based TTFA measurement & barge-in cancellation. */
+    suspend fun synthesizeDetailed(
+        text: String,
+        playAudio: Boolean = false
+    ): OfflineTtsResult = withContext(Dispatchers.IO) {
+        stopTts.set(false)
+        if (!ensureTtsLoaded()) {
+            return@withContext OfflineTtsResult(false, FloatArray(0), 0, 0, 0, false, lastError ?: "TTS model missing")
+        }
+        val tts = offlineTts ?: return@withContext OfflineTtsResult(false, FloatArray(0), 0, 0, 0, false, "TTS init failed")
+        val t0 = System.nanoTime()
+        val ttfaMs = AtomicLong(-1L)
+        // Split into short sentences for faster TTFA and responsive mid-utterance barge-in.
+        val clauses = text.split(Regex("(?<=[.!?])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(text) }
+        val pcmParts = mutableListOf<FloatArray>()
+        var sampleRate = 22_050
+
+        for (clause in clauses) {
+            if (stopTts.get()) break
+            val audio = runCatching {
+                tts.generateWithCallback(clause, sid = 0, speed = 1.0f) { _ ->
+                    if (ttfaMs.get() < 0L) {
+                        ttfaMs.compareAndSet(-1L, (System.nanoTime() - t0) / 1_000_000L)
+                    }
+                    if (stopTts.get()) 0 else 1
+                }
+            }.getOrNull() ?: return@withContext OfflineTtsResult(false, FloatArray(0), 0, 0, 0, false, "TTS generation threw")
+            if (audio.sampleRate > 0) sampleRate = audio.sampleRate
+            if (audio.samples.isNotEmpty()) pcmParts += audio.samples
+        }
+
+        val totalLen = pcmParts.sumOf { it.size }
+        val samples = FloatArray(totalLen)
+        var pos = 0
+        for (p in pcmParts) {
+            p.copyInto(samples, pos)
+            pos += p.size
+        }
+        val totalMs = (System.nanoTime() - t0) / 1_000_000L
+        val wasCancelled = stopTts.get()
+        val sr = sampleRate
+        if (!wasCancelled && (samples.isEmpty() || sr <= 0)) {
+            return@withContext OfflineTtsResult(false, FloatArray(0), 0, 0, totalMs, false, "Offline TTS produced empty audio (0 samples)")
+        }
+        if (playAudio && !wasCancelled && samples.isNotEmpty()) {
+            playFloatPcm(samples, sr)
+        }
+        val firstAudio = ttfaMs.get().let { if (it < 0L) totalMs else it }
+        OfflineTtsResult(
+            ok = !wasCancelled || samples.isNotEmpty(),
+            samples = samples,
+            sampleRate = sr,
+            ttfaMs = firstAudio,
+            totalMs = totalMs,
+            cancelled = wasCancelled,
+            message = "Offline VITS TTS (${samples.size} samples @ ${sr}Hz, TTFA=${firstAudio}ms, total=${totalMs}ms, cancelled=$wasCancelled)"
+        )
+    }
+
     suspend fun synthesizeOffline(
         text: String,
         playAudio: Boolean = true
-    ): Triple<Boolean, String, Long> = withContext(Dispatchers.IO) {
-        stopTts.set(false)
-        if (!ensureTtsLoaded()) {
-            return@withContext Triple(false, "Offline Piper TTS model not present", 0L)
-        }
-        val tts = offlineTts ?: return@withContext Triple(false, "TTS init failed", 0L)
-        val t0 = System.nanoTime()
-        val audio = runCatching { tts.generate(text, sid = 0, speed = 1.0f) }.getOrNull()
-            ?: return@withContext Triple(false, "Offline TTS synthesis failed", 0L)
-        val synthMs = (System.nanoTime() - t0) / 1_000_000L
-        val samples = audio.samples
-        val sr = audio.sampleRate
-        if (samples.isEmpty() || sr <= 0) {
-            return@withContext Triple(false, "Offline TTS produced empty audio (0 samples)", synthMs)
-        }
-        if (playAudio && !stopTts.get()) {
-            playFloatPcm(samples, sr)
-        }
-        Triple(true, "Offline VITS TTS OK (${samples.size} samples @ ${sr}Hz, synth=${synthMs}ms)", synthMs)
+    ): Triple<Boolean, String, Long> {
+        val r = synthesizeDetailed(text, playAudio)
+        return Triple(r.ok, r.message, r.totalMs)
     }
+
+    fun isTtsCancelled(): Boolean = stopTts.get()
 
     private fun playFloatPcm(samples: FloatArray, sampleRate: Int) {
         val pcm16 = ShortArray(samples.size) { i ->
@@ -299,7 +443,7 @@ class SherpaVoiceEngine(private val context: Context) {
 
         capturing.set(true)
         captureThread = Thread {
-            val shortBuf = ShortArray(1600) // 100ms chunks
+            val shortBuf = ShortArray(1600)
             val floatBuf = FloatArray(1600)
             val rec = recognizer!!
             val stream = rec.createStream()
@@ -326,6 +470,8 @@ class SherpaVoiceEngine(private val context: Context) {
                         while (kws.isReady(kwsStream)) kws.decode(kwsStream)
                         val kw = kws.getResult(kwsStream).keyword
                         if (kw.isNotBlank()) {
+                            // Barge-in on wake detection.
+                            cancelSpeechOnly()
                             onWake(kw)
                             kws.reset(kwsStream)
                         }
@@ -354,10 +500,14 @@ class SherpaVoiceEngine(private val context: Context) {
         }.apply { isDaemon = true; start() }
     }
 
-    fun stopAll() {
-        capturing.set(false)
+    fun cancelSpeechOnly() {
         stopTts.set(true)
         runCatching { activeTrack?.pause(); activeTrack?.flush(); activeTrack?.stop() }
+    }
+
+    fun stopAll() {
+        capturing.set(false)
+        cancelSpeechOnly()
         captureThread = null
     }
 
@@ -370,5 +520,28 @@ class SherpaVoiceEngine(private val context: Context) {
 
     companion object {
         const val SAMPLE_RATE = 16_000
+
+        /** Resamples mono float PCM with a lightweight 3-tap low-pass filter to reduce aliasing. */
+        fun resampleLinear(input: FloatArray, srcRate: Int, dstRate: Int): FloatArray {
+            if (input.isEmpty() || srcRate == dstRate || srcRate <= 0 || dstRate <= 0) return input
+            val filtered = if (dstRate < srcRate && input.size >= 3) {
+                FloatArray(input.size) { i ->
+                    when (i) {
+                        0 -> input[0]
+                        input.lastIndex -> input[i]
+                        else -> 0.25f * input[i - 1] + 0.5f * input[i] + 0.25f * input[i + 1]
+                    }
+                }
+            } else input
+            val ratio = srcRate.toDouble() / dstRate.toDouble()
+            val outLen = (filtered.size / ratio).toInt().coerceAtLeast(1)
+            return FloatArray(outLen) { i ->
+                val pos = i * ratio
+                val idx = pos.toInt().coerceIn(0, filtered.lastIndex)
+                val next = (idx + 1).coerceAtMost(filtered.lastIndex)
+                val frac = (pos - idx).toFloat()
+                filtered[idx] * (1f - frac) + filtered[next] * frac
+            }
+        }
     }
 }
