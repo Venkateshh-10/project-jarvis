@@ -169,7 +169,7 @@ class UniversalExecutionEngine(
                     else -> "FAILED"
                 },
                 committed = res.ok,
-                verified = res.ok,
+                verified = res.verified,
                 cancelState = if (res.engineUsed == "emergency-stop") CancellationState.CANCELLATION_CONFIRMED else CancellationState.NONE,
                 message = RustBridge.redact(res.finalAnswer),
                 routeUs = fastReceipt.routeUs,

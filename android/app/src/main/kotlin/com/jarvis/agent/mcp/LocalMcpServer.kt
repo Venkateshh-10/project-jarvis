@@ -1,10 +1,12 @@
 package com.jarvis.agent.mcp
 
+import com.jarvis.agent.BuildConfig
 import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.execution.UniversalExecutionEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -45,12 +47,31 @@ class LocalMcpServer(
 
     fun currentEndpoint(): String = "http://127.0.0.1:$port/mcp"
 
+    /** Returns the live bearer token ONLY for in-process debug/owner wiring. */
+    fun debugTokenFilePath(): String? = if (BuildConfig.DEBUG) tokenFilePath else null
+
+    @Volatile
+    private var tokenFilePath: String? = null
+
+    fun setDebugTokenFile(file: java.io.File) {
+        if (!BuildConfig.DEBUG) return
+        tokenFilePath = file.absolutePath
+        runCatching {
+            file.writeText(bearerToken)
+            file.setReadable(false, false)
+            file.setReadable(true, true)
+            file.setWritable(false, false)
+            file.setWritable(true, true)
+        }
+    }
+
     fun maskedToken(): String = if (bearerToken.length > 8) {
         "${bearerToken.take(4)}…${bearerToken.takeLast(4)}"
     } else "****"
 
     fun rotateToken(): String {
         bearerToken = generateToken()
+        tokenFilePath?.let { p -> setDebugTokenFile(java.io.File(p)) }
         engine.logEvent("INFO", "MCP", "Rotated local MCP bearer token")
         return maskedToken()
     }
@@ -137,6 +158,19 @@ class LocalMcpServer(
             ?: return """{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"invalid json"}}"""
         val rpcMethod = obj["method"]?.jsonPrimitive?.contentOrNull ?: ""
         val id = obj["id"]?.toString() ?: "null"
+
+        // Owner-authenticated natural-language execution entrypoint for local companion / honest benchmarks.
+        // Protected by the same constant-time 256-bit bearer token on loopback-only 127.0.0.1.
+        if (rpcMethod == "agent/execute") {
+            val params = obj["params"]?.jsonObject
+            val goal = params?.get("goal")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val receipt = runBlocking { engine.executeSmart(goal, trustLevel = "owner_direct", ownerConfirmed = false) }
+            val stepCount = engine.agentSteps.value.size
+            val stepsJson = engine.agentSteps.value.joinToString(",") {
+                """{"i":${it.stepIndex},"phase":${jsonQuote(it.phase)},"detail":${jsonQuote(it.detail.take(140))}}"""
+            }
+            return """{"jsonrpc":"2.0","id":$id,"result":{"status":${jsonQuote(receipt.status)},"tool":${jsonQuote(receipt.toolId)},"source":${jsonQuote(receipt.engineSource)},"verified":${receipt.verified},"total_ms":${receipt.totalMs},"route_us":${receipt.routeUs},"exec_ms":${receipt.execMs},"step_count":$stepCount,"steps":[$stepsJson],"message":${jsonQuote(receipt.message)}}}"""
+        }
 
         if (rpcMethod == "tools/call") {
             val params = obj["params"]?.jsonObject

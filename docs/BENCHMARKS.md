@@ -6,7 +6,7 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 | Artifact | Size | Details | SHA-256 |
 | --- | --- | --- | --- |
-| `app-debug.apk` | 133 MB | Final master build: Rust L0/Policy + `llama.cpp` (`AgentLoop` w/ OCR tap, MCP client, `IntelligenceMode`) + Sherpa-ONNX 2.0.4 (hands-free + PTT Mic) + concurrent `WebIntelligence` (DB v2) + `DevCC` w/ live `McpClient` | `701f1e7336fbda76bb99a99df4849972b8535ddd83821c050476843c908f5d8d` |
+| `app-debug.apk` | 133 MB | Rust L0/Policy + `llama.cpp` (`AgentLoop` w/ premature-exit fix & duplicate-probe guard) + Sherpa-ONNX 2.0.4 + concurrent `WebIntelligence` + `LocalMcpServer` (`agent/execute`) | `4f74abf2703f44e5e4a985c4124be37b32bb712e0554ea3d650b7dfa57811eae` |
 | `libjarvis_core.so` | 724 KB | Rust `aarch64-linux-android`, API 28, LTO, `0x4000` (16 KB) aligned | `20807e56896763e0559bbf162611d53770d760d607db45b3d09f7cd0b3f992f6` |
 | `libjarvis_llama.so` | 7.0 MB | `ggml-org/llama.cpp` `b13742` + `ggml_abort_callback`, `0x4000` (16 KB) aligned | `a784cd99504e08c3cd0827c3624508352d4aa287f26d551727fcfaaddfcda5fb` |
 
@@ -86,16 +86,26 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 *(Regression suite: `JarvisInstrumentedTest` **11/11 PASS** in `23.965 s` with Wi-Fi + mobile data disabled; `testDebugUnitTest` PASS; `AndroidRuntime:E` empty.)*
 
-## Custom Multi-App Synthetic Benchmark (`benchmarks/custom_multiapp/latest_results.json`)
+## Honest Agent-Driven Benchmarks (ZERO Scripted ADB Execution / ZERO ADB Fallback)
 
-- **Measured result (`emulator-5554`, API 35):** **`10/10 (100.0%)`**, **`13,170 ms` total** across browsing (`https://example.com`), safe communication drafts (SMS & email — never auto-sent), productivity (3-min timer, 7:30 alarm), navigation (Settings, Contacts, `MainActivity`), Files (`DocumentsUI`), and notifications shade.
-- **Recorded in-app DevCC stats (`n=93` mixed live/cached/deterministic runs):** `route p50=8 µs, p95=114 µs | total p50=4 ms, p95=2,007 ms, p99=3,223 ms`.
+Both runners send **natural-language requests directly to `LocalMcpServer` (`agent/execute` → `UniversalExecutionEngine.executeSmart`)**. ADB is used **strictly** to independently verify device outcomes. Earlier scripted-ADB `10/10` runs were invalid as agent benchmarks and are replaced below:
 
-## AndroidWorld Compatible Subset (`benchmarks/android_world/latest_results.json`)
+### Custom Multi-App Benchmark (`benchmarks/custom_multiapp/latest_results.json`)
+- **Result (`emulator-5554`, API 35, `Qwen2.5-0.5B-Instruct Q4_K_M` loaded):** **`8/10 (80.0%)`**, **`21,435 ms` total**
+  - **PASS (8):** `browse_https`, `comm_sms_draft_gate` (`AWAITING_CONFIRMATION`), `prod_timer_3min`, `prod_alarm_0730`, `nav_settings`, `nav_contacts`, `web_weather_cited` (`web-cache`), `device_sensors`
+  - **FAIL (2):**
+    1. `files_documentsui` (`status=FAILED`) — L0 router mapped `"files"` to `com.google.android.apps.nbu.files` (absent on AOSP API 35; only `com.google.android.documentsui` is installed).
+    2. `multistep_battery_and_conn` (`status=FAILED`) — `Qwen2.5-0.5B` exhausted `5` cycles (`Incomplete after 5 steps`, tried `mcp.call` instead of chaining `device.battery_status` + `device.connectivity`).
 
+### AndroidWorld Compatible Subset (`benchmarks/android_world/latest_results.json`)
 - **Environment:** `emulator-5554` (Android 15, API 35, `arm64-v8a`); upstream 116-task/20-app suite requires Android 13 API 33 `AndroidWorldAvd` + gRPC + 20 benchmark APKs.
-- **Measured subset result:** **`10/10 (100.0%)`**, **`23,550 ms` total** (includes real UI Calculator taps `250 × 48 = 12000` in `9,245 ms`, Settings, Wi-Fi, Battery, DeskClock Timer/Alarm, Browser HTTPS, Contacts, DocumentsUI Files, and `MainActivity` return).
-- **No superiority claim** over M3A, Skydive, or other leaderboard agents is made without running the full 116-task API 33 benchmark under equivalent conditions.
+- **Result (`Qwen2.5-0.5B-Instruct Q4_K_M` loaded):** **`8/10 (80.0%)`**, **`40,650 ms` total**
+  - **PASS (8, all `rust-native-l0`, `818–999 ms`):** `SystemSettingsOpen`, `SystemWifiStatus`, `SystemBatteryRead`, `ClockTimer3Min`, `ClockAlarm0730`, `BrowserOpenHttps`, `CalculatorCompute250x48`, `ContactsAppOpen`.
+  - **FAIL (2, `llama.cpp-local`):**
+    1. `FilesAppOpen` (`20,295 ms`, `19` trace steps, `status=FAILED`) — could not resolve `com.google.android.documentsui` via `Qwen2.5-0.5B`.
+    2. `MultiStepBatteryAndConnectivity` (`13,186 ms`, `25` trace steps, `status=FAILED`) — `Qwen2.5-0.5B` could not reliably chain both `device.battery_status` and `device.connectivity`.
+- **Known test failure (reported honestly):** `JarvisAgentAndWebTest.offlineCacheFallbackAndLocalLlmAgentLoopWork` **FAILED** on the new multi-step assertion (0.5B model did not chain both tools; `AgentLoop` itself DID continue past 1 tool call into Cycles 2–5 instead of exiting prematurely!).
+- **No superiority claim** over M3A, Skydive, or other leaderboard agents is made.
 
 ## Real-Device Benchmarks Remaining (Cannot Be Measured on Emulator)
 

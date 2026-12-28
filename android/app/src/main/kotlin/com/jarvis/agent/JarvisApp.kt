@@ -53,7 +53,11 @@ class JarvisApp : Application() {
         sherpaVoice = SherpaVoiceEngine(this)
         modelManager = ModelManager(this)
         workflowExecutor = WorkflowExecutor(this, engine, database)
-        mcpServer = LocalMcpServer(engine)
+        mcpServer = LocalMcpServer(engine).apply {
+            if (BuildConfig.DEBUG) {
+                setDebugTokenFile(java.io.File(filesDir, "mcp_token"))
+            }
+        }
         pluginRegistry = PluginRegistry()
         virtualDisplayManager = VirtualDisplayManager(this)
     }

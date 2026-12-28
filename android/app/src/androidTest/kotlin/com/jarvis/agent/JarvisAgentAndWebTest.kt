@@ -106,6 +106,21 @@ class JarvisAgentAndWebTest {
             toolSteps.forEach { println("  TOOL_STEP ${it.stepIndex} [${it.phase}] ${it.detail}") }
             assertNotEquals("Must NEVER return bare ESCALATED", "ESCALATED", toolReceipt.status)
             assertEquals("OK", toolReceipt.status)
+
+            // Regression test for premature-completion fix: multi-step unfamiliar goal MUST NOT exit after 1 tool call!
+            val multiReceipt = app.engine.executeSmart("Check both my phone battery status and my connectivity status, then summarize both.")
+            val multiSteps = app.engine.agentSteps.value
+            println("AGENT_MULTISTEP: status=${multiReceipt.status} verified=${multiReceipt.verified} src=${multiReceipt.engineSource} ms=${multiReceipt.totalMs} steps=${multiSteps.size} msg='${multiReceipt.message.take(260).replace("\n", " ")}'")
+            multiSteps.forEach { println("  MULTI_STEP ${it.stepIndex} [${it.phase}] ${it.detail}") }
+            val planCount = multiSteps.count { it.phase == "PLAN" }
+            val actTools = multiSteps.filter { it.phase == "ACT" }.map { it.detail }
+            println("AGENT_MULTISTEP_STATS: planCount=$planCount actTools=$actTools")
+            assertNotEquals("Must NEVER return bare ESCALATED", "ESCALATED", multiReceipt.status)
+            assertTrue("Premature completion! Expected >=2 PLAN cycles after tool call, got $planCount", planCount >= 2)
+            assertTrue(
+                "Multi-step goal must verify BOTH battery and connectivity. Got: actTools=$actTools msg='${multiReceipt.message}'",
+                actTools.any { it.contains("device.battery_status") } && actTools.any { it.contains("device.connectivity") }
+            )
         } finally {
             NativeLlamaEngine.unloadModel()
         }
