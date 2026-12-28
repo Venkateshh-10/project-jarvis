@@ -21,6 +21,10 @@ std::string g_model_path;
 std::atomic<bool> g_cancel{false};
 std::atomic<bool> g_backend_init{false};
 
+bool jarvis_abort_callback(void* /*data*/) {
+    return g_cancel.load(std::memory_order_relaxed);
+}
+
 void ensure_backend() {
     bool expected = false;
     if (g_backend_init.compare_exchange_strong(expected, true)) {
@@ -87,6 +91,8 @@ Java_com_jarvis_agent_intelligence_NativeLlamaEngine_nativeLoadModel(
     cparams.n_ctx = static_cast<uint32_t>(n_ctx > 128 ? n_ctx : 1024);
     cparams.n_threads = n_threads > 0 ? n_threads : 4;
     cparams.n_threads_batch = cparams.n_threads;
+    cparams.abort_callback = jarvis_abort_callback;
+    cparams.abort_callback_data = nullptr;
 
     g_ctx = llama_init_from_model(g_model, cparams);
     if (!g_ctx) {
@@ -153,7 +159,17 @@ Java_com_jarvis_agent_intelligence_NativeLlamaEngine_nativeGenerate(
     tokens.resize(n_prompt);
 
     llama_batch batch = llama_batch_get_one(tokens.data(), static_cast<int32_t>(tokens.size()));
-    if (llama_decode(g_ctx, batch) != 0) {
+    int32_t decode_rc = llama_decode(g_ctx, batch);
+    if (g_cancel.load() || decode_rc == 2) {
+        long cancel_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - t_start).count();
+        char cbuf[160];
+        snprintf(cbuf, sizeof(cbuf),
+                 R"({"ok":true,"text":"","tokens":0,"ttft_ms":%ld,"total_ms":%ld,"tps":0.00,"cancelled":true,"stage":"prefill"})",
+                 cancel_ms, cancel_ms);
+        return env->NewStringUTF(cbuf);
+    }
+    if (decode_rc != 0) {
         return env->NewStringUTF(R"({"ok":false,"error":"prompt decode failed"})");
     }
 
@@ -195,7 +211,12 @@ Java_com_jarvis_agent_intelligence_NativeLlamaEngine_nativeGenerate(
         generated++;
 
         llama_batch next = llama_batch_get_one(&tok, 1);
-        if (llama_decode(g_ctx, next) != 0) {
+        int32_t step_rc = llama_decode(g_ctx, next);
+        if (g_cancel.load() || step_rc == 2) {
+            cancelled = true;
+            break;
+        }
+        if (step_rc != 0) {
             break;
         }
     }

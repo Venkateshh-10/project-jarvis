@@ -82,18 +82,18 @@ class JarvisInstrumentedTest {
         println("KWS_REAL_HUMAN_POS: detected=${hitReal.detected} kw='${hitReal.keyword}' ms=${hitReal.elapsedMs}")
         assertTrue("Expected KWS to detect 'LIGHT UP' in real speech 0.wav", hitReal.detected)
 
-        // 2. Custom "HEY JARVIS" wake word on synthesized English audio (positive)
+        // 2. Custom "HEY JARVIS" wake word on synthesized English audio (positive) using verified BPE split
         val wakeAudio = app.sherpaVoice.synthesizeDetailed("Hey Jarvis", playAudio = false)
         assertTrue("Wake TTS failed: ${wakeAudio.message}", wakeAudio.ok && wakeAudio.samples.isNotEmpty())
         val wake16k = SherpaVoiceEngine.resampleLinear(wakeAudio.samples, wakeAudio.sampleRate, 16_000)
-        val hitJarvis = app.sherpaVoice.detectWakeWordPcm(wake16k, customKeywordsBpe = "▁HE Y ▁JA R V IS")
+        val hitJarvis = app.sherpaVoice.detectWakeWordPcm(wake16k, customKeywordsBpe = SherpaVoiceEngine.DEFAULT_HEY_JARVIS_BPE)
         println("KWS_HEY_JARVIS_POS: detected=${hitJarvis.detected} kw='${hitJarvis.keyword}' ms=${hitJarvis.elapsedMs}")
 
         // 3. Negative control: unrelated command must NOT trigger "HEY JARVIS"
         val negAudio = app.sherpaVoice.synthesizeDetailed("Check battery status", playAudio = false)
         assertTrue(negAudio.ok && negAudio.samples.isNotEmpty())
         val neg16k = SherpaVoiceEngine.resampleLinear(negAudio.samples, negAudio.sampleRate, 16_000)
-        val hitNeg = app.sherpaVoice.detectWakeWordPcm(neg16k, customKeywordsBpe = "▁HE Y ▁JA R V IS")
+        val hitNeg = app.sherpaVoice.detectWakeWordPcm(neg16k, customKeywordsBpe = SherpaVoiceEngine.DEFAULT_HEY_JARVIS_BPE)
         println("KWS_HEY_JARVIS_NEG: detected=${hitNeg.detected} kw='${hitNeg.keyword}' ms=${hitNeg.elapsedMs}")
         assertFalse("False positive wake detection on unrelated speech!", hitNeg.detected)
     }

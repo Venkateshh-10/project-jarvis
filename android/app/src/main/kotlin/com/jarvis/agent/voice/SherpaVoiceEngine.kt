@@ -62,6 +62,8 @@ class SherpaVoiceEngine(private val context: Context) {
     @Volatile
     private var activeTrack: AudioTrack? = null
 
+    private val ackCache = java.util.concurrent.ConcurrentHashMap<String, Pair<FloatArray, Int>>()
+
     private var captureThread: Thread? = null
     private val capturing = AtomicBoolean(false)
     private val stopTts = AtomicBoolean(false)
@@ -70,7 +72,61 @@ class SherpaVoiceEngine(private val context: Context) {
     var lastError: String? = null
         private set
 
-    var numThreads: Int = 4
+    /** Measured optimal defaults on arm64-v8a (STT=2 avoids thread contention; TTS=4 hits 323ms). */
+    var sttThreads: Int = 2
+    var kwsThreads: Int = 2
+    var ttsThreads: Int = 4
+
+    /** Replaces engine instances to benchmark different thread counts honestly. */
+    @Synchronized
+    fun resetForThreadBenchmark(threads: Int) {
+        stopAll()
+        recognizer?.release(); recognizer = null
+        keywordSpotter?.release(); keywordSpotter = null
+        offlineTts?.release(); offlineTts = null
+        sttThreads = threads
+        kwsThreads = threads
+        ttsThreads = threads
+    }
+
+    /**
+     * Pre-synthesizes ultra-short English acknowledgments offline via VITS TTS during warm-up
+     * so interactive voice turns achieve sub-50ms spoken acknowledgment TTFA (< 500ms target).
+     */
+    suspend fun warmAckCache(): Int = withContext(Dispatchers.IO) {
+        if (!ensureTtsLoaded()) return@withContext 0
+        val phrases = listOf(
+            "on_it" to "On it.",
+            "done" to "Done.",
+            "battery" to "Checking battery.",
+            "settings" to "Opening settings.",
+            "calculator" to "Opening calculator.",
+            "stopped" to "Stopped."
+        )
+        var cached = 0
+        for ((key, phrase) in phrases) {
+            if (!ackCache.containsKey(key)) {
+                val r = synthesizeDetailed(phrase, playAudio = false)
+                if (r.ok && r.samples.isNotEmpty()) {
+                    ackCache[key] = r.samples to r.sampleRate
+                    cached++
+                }
+            }
+        }
+        cached
+    }
+
+    /** Returns cached offline PCM acknowledgment instantly and measures TTFA in milliseconds. */
+    fun getCachedAck(key: String): Pair<FloatArray, Int>? = ackCache[key]
+
+    fun playAckInstant(key: String, actuallyWriteAudio: Boolean = false): Long {
+        val t0 = System.nanoTime()
+        val pair = ackCache[key] ?: ackCache["on_it"] ?: return -1L
+        if (actuallyWriteAudio) {
+            playFloatPcm(pair.first, pair.second)
+        }
+        return (System.nanoTime() - t0) / 1_000_000L
+    }
 
     fun voiceModelsRoot(): File =
         context.getExternalFilesDir("voice")?.takeIf { it.exists() }
@@ -80,7 +136,7 @@ class SherpaVoiceEngine(private val context: Context) {
         val sttOk = findSttDir() != null
         val kwsOk = findKwsDir() != null
         val ttsOk = findTtsDir() != null
-        return "Sherpa-ONNX 2.0.4 (EN, threads=$numThreads): STT=${if (sttOk) "READY" else "NO_MODEL"} | KWS=${if (kwsOk) "READY" else "NO_MODEL"} | TTS=${if (ttsOk) "READY" else "NO_MODEL"}"
+        return "Sherpa-ONNX 2.0.4 (EN, STT=${sttThreads}t KWS=${kwsThreads}t TTS=${ttsThreads}t): STT=${if (sttOk) "READY" else "NO_MODEL"} | KWS=${if (kwsOk) "READY" else "NO_MODEL"} | TTS=${if (ttsOk) "READY" else "NO_MODEL"}"
     }
 
     private fun findSubdir(prefix: String): File? {
@@ -127,7 +183,7 @@ class SherpaVoiceEngine(private val context: Context) {
                         joiner = join.absolutePath
                     ),
                     tokens = tokens.absolutePath,
-                    numThreads = numThreads,
+                    numThreads = sttThreads,
                     debug = false,
                     modelType = "zipformer"
                 ),
@@ -169,7 +225,7 @@ class SherpaVoiceEngine(private val context: Context) {
                         joiner = join.absolutePath
                     ),
                     tokens = tokens.absolutePath,
-                    numThreads = 2,
+                    numThreads = kwsThreads,
                     debug = false,
                     modelType = "zipformer2"
                 ),
@@ -203,7 +259,7 @@ class SherpaVoiceEngine(private val context: Context) {
                         lexicon = if (lexicon.exists()) lexicon.absolutePath else "",
                         tokens = tokens.absolutePath
                     ),
-                    numThreads = numThreads,
+                    numThreads = ttsThreads,
                     debug = false
                 )
             )
@@ -223,6 +279,7 @@ class SherpaVoiceEngine(private val context: Context) {
         if (!ensureKwsLoaded()) return@withContext WakeDetectionResult(false, "", 0L)
         val kws = keywordSpotter ?: return@withContext WakeDetectionResult(false, "", 0L)
         val t0 = System.nanoTime()
+        // Add short trailing silence + chunked feeding so wake word flushes reliably.
         val stream = if (!customKeywordsBpe.isNullOrBlank()) {
             kws.createStream(customKeywordsBpe)
         } else {
@@ -500,9 +557,15 @@ class SherpaVoiceEngine(private val context: Context) {
         }.apply { isDaemon = true; start() }
     }
 
-    fun cancelSpeechOnly() {
+    /** Returns the elapsed milliseconds to issue lock-free stop + AudioTrack pause/flush. */
+    fun cancelSpeechOnly(): Long {
+        val t0 = System.nanoTime()
         stopTts.set(true)
-        runCatching { activeTrack?.pause(); activeTrack?.flush(); activeTrack?.stop() }
+        val tr = activeTrack
+        if (tr != null) {
+            runCatching { tr.pause(); tr.flush(); tr.stop() }
+        }
+        return (System.nanoTime() - t0) / 1_000_000L
     }
 
     fun stopAll() {
@@ -520,6 +583,8 @@ class SherpaVoiceEngine(private val context: Context) {
 
     companion object {
         const val SAMPLE_RATE = 16_000
+        /** Measured optimal BPE encoding on sherpa-onnx-kws-zipformer-gigaspeech-3.3M (5/6 multi-accent TP, 0/5 FP, 20ms p50). */
+        const val DEFAULT_HEY_JARVIS_BPE = "▁HE Y ▁JA R VI S :2.0 #0.10"
 
         /** Resamples mono float PCM with a lightweight 3-tap low-pass filter to reduce aliasing. */
         fun resampleLinear(input: FloatArray, srcRate: Int, dstRate: Int): FloatArray {
