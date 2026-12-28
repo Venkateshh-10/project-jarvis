@@ -1,0 +1,74 @@
+{
+  "workflow_id": "wf-morning-briefing",
+  "name": "Offline Morning Briefing",
+  "version": 1,
+  "description": "Reads battery status, connectivity state, and upcoming calendar events concurrently before displaying a unified receipt.",
+  "triggers": ["morning briefing", "kaalai briefing"],
+  "approved": true,
+  "offline_capable": true,
+  "variables": {
+    "label": "Morning"
+  },
+  "steps": [
+    {
+      "step_id": "s1_battery",
+      "title": "Read battery and thermal status",
+      "kind": "action",
+      "tool_id": "device.battery_status",
+      "target_package": null,
+      "args": {},
+      "depends_on": [],
+      "preferred_strategy": "native_sdk",
+      "risk_tier": "read_only",
+      "preconditions": [],
+      "postconditions": ["battery_percent_known"],
+      "ui_selector": null,
+      "resource_lock": null
+    },
+    {
+      "step_id": "s2_connectivity",
+      "title": "Inspect connectivity state",
+      "kind": "action",
+      "tool_id": "device.connectivity",
+      "target_package": null,
+      "args": {},
+      "depends_on": [],
+      "preferred_strategy": "native_sdk",
+      "risk_tier": "read_only",
+      "preconditions": [],
+      "postconditions": ["connectivity_snapshot_ready"],
+      "ui_selector": null,
+      "resource_lock": null
+    },
+    {
+      "step_id": "s3_calendar",
+      "title": "Fetch today's calendar events",
+      "kind": "action",
+      "tool_id": "calendar.list_events",
+      "target_package": "com.google.android.calendar",
+      "args": { "query": "today" },
+      "depends_on": [],
+      "preferred_strategy": "native_sdk",
+      "risk_tier": "read_only",
+      "preconditions": ["calendar_permission_granted"],
+      "postconditions": ["events_retrieved"],
+      "ui_selector": null,
+      "resource_lock": null
+    },
+    {
+      "step_id": "s4_notifications",
+      "title": "Collect pending notifications",
+      "kind": "action",
+      "tool_id": "notification.list",
+      "target_package": null,
+      "args": {},
+      "depends_on": ["s1_battery", "s2_connectivity", "s3_calendar"],
+      "preferred_strategy": "native_sdk",
+      "risk_tier": "read_only",
+      "preconditions": [],
+      "postconditions": ["notifications_summarized"],
+      "ui_selector": null,
+      "resource_lock": null
+    }
+  ]
+}

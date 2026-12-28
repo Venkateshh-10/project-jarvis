@@ -1,0 +1,3 @@
+-keep class com.jarvis.agent.core.RustBridge { *; }
+-keepattributes *Annotation*, Signature
+-dontwarn kotlinx.serialization.**

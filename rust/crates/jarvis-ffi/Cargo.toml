@@ -1,0 +1,21 @@
+[package]
+name = "jarvis-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "jarvis_core"
+crate-type = ["cdylib"]
+
+[dependencies]
+jarvis-core = { path = "../jarvis-core" }
+jarvis-policy = { path = "../jarvis-policy" }
+jarvis-router = { path = "../jarvis-router" }
+jarvis-workflow = { path = "../jarvis-workflow" }
+jarvis-scheduler = { path = "../jarvis-scheduler" }
+jarvis-memory = { path = "../jarvis-memory" }
+jarvis-mcp = { path = "../jarvis-mcp" }
+serde.workspace = true
+serde_json.workspace = true
+jni.workspace = true

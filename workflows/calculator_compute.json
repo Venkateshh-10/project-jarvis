@@ -1,0 +1,29 @@
+{
+  "workflow_id": "wf-calculator-compute",
+  "name": "Calculator Compute 250 × 48",
+  "version": 1,
+  "description": "Compute arithmetic locally via Level 0 Rust engine and verify result, optionally launching Calculator app.",
+  "triggers": ["compute 250 x 48", "calculator 250 times 48"],
+  "approved": true,
+  "offline_capable": true,
+  "variables": {
+    "expression": "250 * 48"
+  },
+  "steps": [
+    {
+      "step_id": "s1_compute",
+      "title": "Evaluate arithmetic deterministically",
+      "kind": "action",
+      "tool_id": "calculator.compute",
+      "target_package": "com.google.android.calculator",
+      "args": { "expression": "{{expression}}" },
+      "depends_on": [],
+      "preferred_strategy": "native_sdk",
+      "risk_tier": "local_reversible",
+      "preconditions": ["expression_valid"],
+      "postconditions": ["computed_result_present"],
+      "ui_selector": null,
+      "resource_lock": null
+    }
+  ]
+}

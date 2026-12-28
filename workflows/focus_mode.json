@@ -1,0 +1,57 @@
+{
+  "workflow_id": "wf-focus-mode",
+  "name": "Deep Focus Mode",
+  "version": 1,
+  "description": "Enables Do Not Disturb, mutes media volume, and turns off torch.",
+  "triggers": ["focus mode", "deep work mode", "kavanan mode"],
+  "approved": true,
+  "offline_capable": true,
+  "variables": {},
+  "steps": [
+    {
+      "step_id": "s1_dnd",
+      "title": "Enable Do Not Disturb",
+      "kind": "action",
+      "tool_id": "device.dnd",
+      "target_package": null,
+      "args": { "enabled": true },
+      "depends_on": [],
+      "preferred_strategy": "native_sdk",
+      "risk_tier": "local_reversible",
+      "preconditions": ["dnd_policy_access"],
+      "postconditions": ["dnd_enabled"],
+      "ui_selector": null,
+      "resource_lock": null
+    },
+    {
+      "step_id": "s2_mute",
+      "title": "Mute media volume",
+      "kind": "action",
+      "tool_id": "device.volume",
+      "target_package": null,
+      "args": { "direction": "mute" },
+      "depends_on": [],
+      "preferred_strategy": "native_sdk",
+      "risk_tier": "local_reversible",
+      "preconditions": [],
+      "postconditions": ["volume_muted"],
+      "ui_selector": null,
+      "resource_lock": "audio"
+    },
+    {
+      "step_id": "s3_torch_off",
+      "title": "Ensure torch is off",
+      "kind": "action",
+      "tool_id": "hardware.torch",
+      "target_package": null,
+      "args": { "enabled": false },
+      "depends_on": [],
+      "preferred_strategy": "native_sdk",
+      "risk_tier": "local_reversible",
+      "preconditions": [],
+      "postconditions": ["torch_disabled"],
+      "ui_selector": null,
+      "resource_lock": null
+    }
+  ]
+}

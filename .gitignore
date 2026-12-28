@@ -1,0 +1,34 @@
+# Build artifacts
+**/build/
+**/.gradle/
+**/target/
+android/local.properties
+android/.idea/
+*.iml
+.DS_Store
+
+# Signing keys & secrets — NEVER commit
+*.jks
+*.keystore
+signing.properties
+keystore.properties
+.env
+.env.*
+local.secrets.*
+secrets/
+
+# Generated binaries / large model weights (keep checksums in docs/releases if needed)
+*.apk
+*.aab
+*.gguf
+*.onnx
+*.litertlm
+*.bin
+*.pt
+*.tflite
+android/app/src/main/jniLibs/**/*.so
+
+# Logs & temporary captures
+*.log
+captures/
+tmp/

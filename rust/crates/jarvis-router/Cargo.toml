@@ -1,0 +1,10 @@
+[package]
+name = "jarvis-router"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+jarvis-core = { path = "../jarvis-core" }
+serde.workspace = true
+serde_json.workspace = true

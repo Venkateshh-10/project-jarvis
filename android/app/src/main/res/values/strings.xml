@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">Project Jarvis</string>
+    <string name="accessibility_service_label">Project Jarvis Automation</string>
+    <string name="accessibility_service_description">Reads semantic UI trees and executes owner-authorized actions. Never captures passwords or OTPs.</string>
+    <string name="notification_listener_label">Project Jarvis Notifications</string>
+    <string name="ime_label">Jarvis Assistant IME</string>
+    <string name="ime_subtype_label">Jarvis Quick Actions</string>
+    <string name="qs_tile_label">Jarvis</string>
+    <string name="widget_description">Quick command launcher and emergency stop for Project Jarvis.</string>
+</resources>

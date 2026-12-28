@@ -1,0 +1,46 @@
+{
+  "workflow_id": "wf-timer-and-alarm",
+  "name": "Prepare Timer and Alarm",
+  "version": 1,
+  "description": "Prepares a countdown timer and wake alarm via official Clock intents without screen scraping.",
+  "triggers": ["prepare timer and alarm", "focus timer and alarm"],
+  "approved": true,
+  "offline_capable": true,
+  "variables": {
+    "seconds": "300",
+    "hour": "7",
+    "minute": "30"
+  },
+  "steps": [
+    {
+      "step_id": "s1_timer",
+      "title": "Start 5-minute countdown timer",
+      "kind": "action",
+      "tool_id": "clock.set_timer",
+      "target_package": "com.google.android.deskclock",
+      "args": { "seconds": "{{seconds}}", "label": "Jarvis Focus" },
+      "depends_on": [],
+      "preferred_strategy": "intent_or_deep_link",
+      "risk_tier": "local_reversible",
+      "preconditions": ["clock_app_available"],
+      "postconditions": ["timer_intent_dispatched"],
+      "ui_selector": null,
+      "resource_lock": "foreground_ui"
+    },
+    {
+      "step_id": "s2_alarm",
+      "title": "Schedule wake alarm",
+      "kind": "action",
+      "tool_id": "clock.set_alarm",
+      "target_package": "com.google.android.deskclock",
+      "args": { "hour": "{{hour}}", "minute": "{{minute}}", "label": "Jarvis Alarm" },
+      "depends_on": ["s1_timer"],
+      "preferred_strategy": "intent_or_deep_link",
+      "risk_tier": "local_reversible",
+      "preconditions": ["clock_app_available"],
+      "postconditions": ["alarm_intent_dispatched"],
+      "ui_selector": null,
+      "resource_lock": "foreground_ui"
+    }
+  ]
+}
