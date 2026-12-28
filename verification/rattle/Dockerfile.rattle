@@ -1,0 +1,14 @@
+FROM ubuntu:24.04
+# Isolated x86-64 Linux (AVX2) research verification workspace for Anthropic Rattle + AnTT.
+# Requires >= 32 GiB RAM and ~4-6 hours for full self-hosted Rattle bootstrap.
+# NOT an Android ARM64 dependency.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential curl git ca-certificates python3 pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+ENV PATH="/root/.cargo/bin:${PATH}"
+WORKDIR /workspace
+COPY policy_model.rt /workspace/policy_model.rt
+COPY run_rattle_ci.sh /workspace/run_rattle_ci.sh
+RUN chmod +x /workspace/run_rattle_ci.sh
+CMD ["/workspace/run_rattle_ci.sh"]

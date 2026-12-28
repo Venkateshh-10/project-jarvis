@@ -6,7 +6,7 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 | Artifact | Size | Details | SHA-256 |
 | --- | --- | --- | --- |
-| `app-debug.apk` | 133 MB | Rust L0/Policy + `llama.cpp` (mid-prefill abort + `AgentLoop` tool-use) + Sherpa-ONNX 2.0.4 (`JarvisVoiceService` hands-free, `STT=2t / KWS=2t / TTS=4t`, `▁HE Y ▁JA R VI S :2.0 #0.10`) + `WebIntelligence` (SQLite cache DB v2) + ML Kit OCR | `34cc958c0cebe6eecc0635ef7c87169bc6e5ac58791a28b71bb5336ed550b5aa` |
+| `app-debug.apk` | 133 MB | Rust L0/Policy + `llama.cpp` (mid-prefill abort + `AgentLoop` ReAct w/ OCR tap & MCP client) + Sherpa-ONNX 2.0.4 (`JarvisVoiceService`) + concurrent `WebIntelligence` (SQLite DB v2) + `LocalLlmBackendSelector` + ML Kit OCR w/ bounding boxes | `5c7f80bb1b5db89d50b3b4ffbfaff876c4db7ff53cfd2321eceb2a468c1b0b0b` |
 | `libjarvis_core.so` | 724 KB | Rust `aarch64-linux-android`, API 28, LTO, `0x4000` (16 KB) aligned | `20807e56896763e0559bbf162611d53770d760d607db45b3d09f7cd0b3f992f6` |
 | `libjarvis_llama.so` | 7.0 MB | `ggml-org/llama.cpp` `b13742` + `ggml_abort_callback`, `0x4000` (16 KB) aligned | `a784cd99504e08c3cd0827c3624508352d4aa287f26d551727fcfaaddfcda5fb` |
 
@@ -76,7 +76,7 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 | Cached Weather (Chennai / Tokyo, UI & test) | `web-cache` (SQLite DB v2) | **`1–26 ms`** (`2–5 ms` lookup) | Served identically online **and** with Wi-Fi + data disabled |
 | Live News (`"Latest news about Android"`, UI tap) | `live-web` (Google News RSS) | `1,878 ms` | 4 live headlines + clickable HTTPS chips |
 | Live News (`"Latest news about Kotlin"`) | `live-web` (Google News RSS) | `1,102 ms` | 4 live headlines + citations |
-| Live Research (`"Who invented Rust programming language?"`, UI tap) | `live-web` (Wikipedia/DDG) | `3,862 ms` | 2 sources cited; sentence-boundary clean trim |
+| Live Research (`"Who invented Rust programming language?"`) | `live-web` (concurrent DDG + Wiki) | **`1,389 ms`** (was `3,862 ms`, **2.8× faster!**) | 2 sources cited; sentence-boundary clean trim |
 | Unseen Freeform Prompt (2 battery tips) | `llama.cpp-local` (`Qwen2.5-0.5B`) | `1,942 ms` (`56 tok`, `29.3 tok/s`) | `[OBSERVE] → [PLAN] → [ANSWER]`, grounded plain English |
 | Unseen Tool-Use Request (phone charge) | `llama.cpp-local` + `jarvis-policy` | `1,097 ms` (`12 tok`, `11.1 tok/s`) | Proposed `device.battery_status` → verified `Battery 100% (charging), Thermal=NONE` |
 | Unseen Voice Query (`weather_london.wav`, `Daniel` 160 WPM) | Sherpa STT → `live-web` → VITS TTS | `stt=81 ms`, `tts=2,223 ms`, `total=4,185 ms` | Heard `'T IS THE WEATHER IN LONDON TO DAY'` → `10.6°C, clear sky` (normalized `"to day"`) |
@@ -85,6 +85,12 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 | Hands-Free `JarvisVoiceService` | Foreground `microphone` service | Live UI toggle PASS | Active green waveform + status notification + clean `ACTION_STOP` halt |
 
 *(Regression suite: `JarvisInstrumentedTest` **11/11 PASS** in `23.965 s` with Wi-Fi + mobile data disabled; `testDebugUnitTest` PASS; `AndroidRuntime:E` empty.)*
+
+## AndroidWorld Compatible Subset (`benchmarks/android_world/latest_results.json`)
+
+- **Environment:** `emulator-5554` (Android 15, API 35, `arm64-v8a`); upstream 116-task/20-app suite requires Android 13 API 33 `AndroidWorldAvd` + gRPC + 20 benchmark APKs.
+- **Measured subset result:** **`10/10 (100.0%)`**, **`23,550 ms` total** (includes real UI Calculator taps `250 × 48 = 12000` in `9,245 ms`, Settings, Wi-Fi, Battery, DeskClock Timer/Alarm, Browser HTTPS, Contacts, DocumentsUI Files, and `MainActivity` return).
+- **No superiority claim** over M3A, Skydive, or other leaderboard agents is made without running the full 116-task API 33 benchmark under equivalent conditions.
 
 ## Real-Device Benchmarks Remaining (Cannot Be Measured on Emulator)
 

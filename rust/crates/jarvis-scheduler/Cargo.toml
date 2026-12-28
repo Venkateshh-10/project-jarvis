@@ -8,3 +8,6 @@ license.workspace = true
 jarvis-core = { path = "../jarvis-core" }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

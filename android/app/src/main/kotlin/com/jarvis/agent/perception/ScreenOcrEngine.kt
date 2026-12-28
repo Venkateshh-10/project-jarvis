@@ -8,17 +8,29 @@ import com.jarvis.agent.core.RustBridge
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
+data class OcrElement(
+    val text: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+) {
+    val centerX: Float get() = (left + right) / 2f
+    val centerY: Float get() = (top + bottom) / 2f
+}
+
 data class OcrResult(
     val ok: Boolean,
     val text: String,
     val blockCount: Int,
     val elapsedMs: Long,
-    val error: String? = null
+    val error: String? = null,
+    val elements: List<OcrElement> = emptyList()
 )
 
 /**
  * Fully offline on-device OCR powered by bundled ML Kit Text Recognition.
- * All recognized text is redacted before logging/diagnostics to avoid leaking OTPs/secrets.
+ * Emits both redacted text and bounding-box coordinates for visual-grounding tap fallback.
  */
 object ScreenOcrEngine {
     private val recognizer by lazy {
@@ -33,13 +45,21 @@ object ScreenOcrEngine {
                 .addOnSuccessListener { result ->
                     val ms = (System.nanoTime() - t0) / 1_000_000L
                     val redacted = RustBridge.redact(result.text)
+                    val els = result.textBlocks.flatMap { block ->
+                        block.lines.mapNotNull { line ->
+                            val b = line.boundingBox ?: return@mapNotNull null
+                            val t = RustBridge.redact(line.text).trim()
+                            if (t.isBlank()) null else OcrElement(t, b.left, b.top, b.right, b.bottom)
+                        }
+                    }
                     if (cont.isActive) {
                         cont.resume(
                             OcrResult(
                                 ok = true,
                                 text = redacted,
                                 blockCount = result.textBlocks.size,
-                                elapsedMs = ms
+                                elapsedMs = ms,
+                                elements = els
                             )
                         )
                     }

@@ -94,7 +94,8 @@ object CapabilityAdapters {
             CapabilityStatus("ui.type_text", "accessibility", "Type text into non-password focused field", RiskTier.LOCAL_REVERSIBLE, ExecutionStrategy.ACCESSIBILITY_TREE, a11yReady, if (a11yReady) "Ready" else "Enable Accessibility Service", true),
             CapabilityStatus("ui.scroll", "accessibility", "Scroll active container forward/backward", RiskTier.LOCAL_REVERSIBLE, ExecutionStrategy.ACCESSIBILITY_TREE, a11yReady, if (a11yReady) "Ready" else "Enable Accessibility Service", true),
             CapabilityStatus("ui.swipe", "accessibility", "GestureDescription directional swipe", RiskTier.LOCAL_REVERSIBLE, ExecutionStrategy.ACCESSIBILITY_TREE, a11yReady, if (a11yReady) "Ready" else "Enable Accessibility Service", true),
-            CapabilityStatus("ui.screenshot_ocr", "perception", "Offline ML Kit OCR on active screen", RiskTier.READ_ONLY, ExecutionStrategy.OCR_OR_VISION_FALLBACK, a11yReady, if (a11yReady) "Ready (API 30+)" else "Enable Accessibility Service", true),
+            CapabilityStatus("ui.screenshot_ocr", "perception", "Offline ML Kit OCR with bounding boxes", RiskTier.READ_ONLY, ExecutionStrategy.OCR_OR_VISION_FALLBACK, a11yReady, if (a11yReady) "Ready (API 30+)" else "Enable Accessibility Service", true),
+            CapabilityStatus("ui.ocr_tap", "perception", "OCR visual-grounding tap fallback", RiskTier.LOCAL_REVERSIBLE, ExecutionStrategy.OCR_OR_VISION_FALLBACK, a11yReady, if (a11yReady) "Ready (API 30+)" else "Enable Accessibility Service", true),
             CapabilityStatus("shizuku.status", "elevated", "Check optional Shizuku binder backend", RiskTier.READ_ONLY, ExecutionStrategy.SHIZUKU_ELEVATED, ShizukuBridge.isPermissionGranted(), shizukuStatus, true)
         )
     }

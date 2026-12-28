@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.Display
@@ -27,7 +28,8 @@ data class UiNodeSnapshot(
     val editable: Boolean,
     val scrollable: Boolean,
     val isPassword: Boolean,
-    val depth: Int
+    val depth: Int,
+    val bounds: String = ""
 )
 
 data class RecordedUiAction(
@@ -235,6 +237,21 @@ class JarvisAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun activePackage(): String = rootInActiveWindow?.packageName?.toString().orEmpty()
+
+    /**
+     * Visual-grounding fallback: captures screen via consent-gated AccessibilityService.takeScreenshot,
+     * runs offline ML Kit OCR with bounding boxes, and taps the matching text center coordinate.
+     */
+    suspend fun ocrAndTap(targetText: String): Pair<Boolean, String> {
+        val ocr = captureScreenAndOcr()
+        if (!ocr.ok) return false to (ocr.error ?: "OCR unavailable")
+        val match = ocr.elements.firstOrNull { it.text.contains(targetText, ignoreCase = true) }
+            ?: return false to "OCR found ${ocr.elements.size} lines, none matching '$targetText'"
+        val tapped = dispatchTapCoordinates(match.centerX, match.centerY)
+        return tapped to "OCR tapped '${match.text}' at (${match.centerX.toInt()},${match.centerY.toInt()}) in ${ocr.elapsedMs}ms"
+    }
+
     fun dumpSemanticTree(maxNodes: Int = 80): List<UiNodeSnapshot> {
         val root = rootInActiveWindow ?: return emptyList()
         val out = mutableListOf<UiNodeSnapshot>()
@@ -264,6 +281,8 @@ class JarvisAccessibilityService : AccessibilityService() {
         val desc = if (isPwd) "" else (node.contentDescription?.toString().orEmpty())
         val viewId = node.viewIdResourceName.orEmpty()
         if (text.isNotBlank() || desc.isNotBlank() || node.isClickable || node.isEditable || node.isScrollable) {
+            val rect = Rect()
+            node.getBoundsInScreen(rect)
             out += UiNodeSnapshot(
                 className = node.className?.toString()?.substringAfterLast('.') ?: "View",
                 text = text.take(80),
@@ -273,7 +292,8 @@ class JarvisAccessibilityService : AccessibilityService() {
                 editable = node.isEditable,
                 scrollable = node.isScrollable,
                 isPassword = isPwd,
-                depth = depth
+                depth = depth,
+                bounds = "[${rect.left},${rect.top}][${rect.right},${rect.bottom}]"
             )
         }
         for (i in 0 until node.childCount) {

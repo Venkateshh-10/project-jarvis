@@ -120,6 +120,8 @@ dependencies {
     implementation("dev.rikka.shizuku:provider:13.1.5")
     // Official Sherpa-ONNX 2.0.4 Android AAR (offline streaming STT, KWS wake word, Piper/VITS TTS)
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    // Note: com.google.ai.edge.litertlm:litertlm-android:0.21.0 evaluated and excluded on AGP/Gradle 8.11.1
+    // (D8 rejected JDK 25 class file major version 69). See docs/LITERT_LM_EVAL.md; llama.cpp stays active.
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")

@@ -26,6 +26,14 @@
 | Web SQLite Cache (`DB_VERSION = 2` migration) & Offline Fallback | Emulator verified (in-app + offline) | `v1 → v2` upgrade lossless; `2–5 ms` lookup (`21 ms` offline UI tap with Wi-Fi + data off) |
 | Hands-Free `JarvisVoiceService` (`HEY JARVIS` + STT + Agent + TTS) | Emulator verified (in-app + test) | Live `WAKE ON` foreground `microphone` service toggle + `ACTION_STOP` halt + unseen voice weather E2E (`stt=81 ms`, `total=4,185 ms`) |
 | `AssistantScreen` live trace chips & Emergency Stop | Emulator verified (in-app) | Live `[OBSERVE]/[PLAN]/[ACT]/[VERIFY]/[ANSWER]` chips, clickable `↗` sources, auto-scroll newest receipt, unified STOP halting voice/service/LLM/engine |
+| `McpClient` (authenticated JSON-RPC 2.0 client) | Implemented & compiled | HTTPS / loopback-only, Keystore bearer auth, Rust `redact` + `untrusted_mcp_peer` injection fence, wired into `AgentLoop` (`mcp.call`) |
+| OCR visual-grounding fallback (`ui.ocr_tap`) | Implemented & compiled | ML Kit line bounding boxes (`ScreenOcrEngine`) + `JarvisAccessibilityService.ocrAndTap()` + automatic fallback on semantic tap miss in `AgentLoop` |
+| Multi-source concurrent `WebIntelligence` + streaming | Emulator verified (in-app + test) | Parallel DDG JSON/HTML + Wikipedia (`3,862 ms → 1,389 ms`, **2.8× faster**), `streamAnswer()` Flow, Open-Meteo (`426 ms` cold, `6 ms` cache) |
+| Formal verification — Verus (`policy_contracts.rs`) | Machine-checked PASS | Verus `0.2026.12.27.fb52791` (`macos_aarch64`): **`7 verified, 0 errors`** |
+| Formal verification — Kani (`jarvis-scheduler` / `jarvis-policy`) | Partial PASS (`scheduler` 4/4) | Kani `0.69.0` (`CBMC 6.11.0`): `jarvis-scheduler` **`4/4` (`0/31` checks failed, `0.03 s`)**; `jarvis-policy` 8 harnesses authored (exceeded 90 s local CBMC bound on `Arc`/`BTreeSet`; retained in CI). See `docs/FORMAL_VERIFICATION.md` |
+| Formal verification — Rattle / AnTT workspace | Isolated workspace + vectors PASS | `verification/rattle/` (`policy_model.rt`, `Dockerfile.rattle`, x86-64 CI) + **14/14 shared conformance vectors PASS** against production Rust |
+| Google LiteRT-LM `0.21.0` evaluation | Evaluated & excluded | D8 rejected JDK 25 bytecode (`class file major version 69`); `LocalLlmBackendSelector` probes backends honestly, `llama.cpp` remains active (`docs/LITERT_LM_EVAL.md`) |
+| AndroidWorld benchmark harness | 10-task API 35 subset PASS | `10/10 (100.0%)`, `23,550 ms` (`benchmarks/android_world/latest_results.json`); full 116-task API 33 run pending API 33 AVD + 20 benchmark APKs |
 | Physical Redmi Note 14 Pro+ 5G / HyperOS / mic / battery / thermal soak | Pending physical device | Requires physical phone & real-mic tests |
 | Optional Level 3 Cloud Gateway | Implemented | Disabled by default; requires owner endpoint/key |
 | Shizuku third-party VirtualDisplay app launch | Implemented | Requires Shizuku authorized on device |

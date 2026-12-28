@@ -20,6 +20,7 @@ import com.jarvis.agent.data.JarvisDatabase
 import com.jarvis.agent.data.MemoryRecord
 import com.jarvis.agent.execution.UniversalExecutionEngine
 import com.jarvis.agent.intelligence.IntelligenceRouter
+import com.jarvis.agent.intelligence.LocalLlmBackendSelector
 import com.jarvis.agent.intelligence.ModelManager
 import com.jarvis.agent.intelligence.NativeLlamaEngine
 import com.jarvis.agent.security.EncryptedBackupManager
@@ -57,6 +58,8 @@ fun MemoryModelsScreen(
     var cloudUrl by remember { mutableStateOf(IntelligenceRouter.cloudEndpoint) }
     var cloudApiKey by remember { mutableStateOf("") }
 
+    val context = LocalContext.current
+    val backendReport = remember(llamaStatus) { LocalLlmBackendSelector.probe(context) }
     val memories = remember(query, refreshTick) { db.searchMemory(query, 50) }
     val backends = remember(powerMode, cloudEnabled, llamaStatus) { IntelligenceRouter.listBackends(powerMode) }
 
@@ -83,6 +86,7 @@ fun MemoryModelsScreen(
             ) {
                 Text("ON-DEVICE LLAMA.CPP ENGINE (IN-PROCESS)", color = JarvisColors.Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                 Text(llamaStatus, color = JarvisColors.Emerald, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Text(backendReport.summary, color = JarvisColors.TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace)
 
                 models.forEach { spec ->
                     val installed = modelManager.isInstalled(spec)

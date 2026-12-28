@@ -184,6 +184,65 @@ impl CircuitBreaker {
     }
 }
 
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    fn any_risk() -> RiskTier {
+        match kani::any::<u8>() % 4 {
+            0 => RiskTier::ReadOnly,
+            1 => RiskTier::LocalReversible,
+            2 => RiskTier::ExternalConsequential,
+            _ => RiskTier::IrreversibleOrFinancial,
+        }
+    }
+
+    /// Property S1: External and irreversible/financial actions never auto-retry.
+    #[kani::proof]
+    fn proof_external_never_auto_retries() {
+        let risk = any_risk();
+        kani::assume(risk >= RiskTier::ExternalConsequential);
+        let attempt: u32 = kani::any();
+        let max_r: u32 = kani::any();
+        assert!(!TaskScheduler::can_auto_retry(risk, attempt, max_r));
+    }
+
+    /// Property S2: Backoff delay is overflow-free and always <= 30_000 ms.
+    #[kani::proof]
+    fn proof_backoff_delay_bounded() {
+        let attempt: u32 = kani::any();
+        let base: u64 = kani::any();
+        let delay = backoff_delay_ms(attempt, base);
+        assert!(delay <= 30_000);
+    }
+
+    /// Property S3: Adaptive PowerMode concurrency bounds are always in [1, 4].
+    #[kani::proof]
+    fn proof_power_mode_concurrency_bounded() {
+        let mode = match kani::any::<u8>() % 3 {
+            0 => PowerMode::Performance,
+            1 => PowerMode::Balanced,
+            _ => PowerMode::Battery,
+        };
+        let n = mode.max_parallel_tasks();
+        assert!((1..=4).contains(&n));
+    }
+
+    /// Property S4: Circuit breaker opens when consecutive failures reach threshold.
+    #[kani::proof]
+    fn proof_circuit_breaker_opens_at_threshold() {
+        let threshold: u32 = kani::any();
+        kani::assume(threshold >= 1 && threshold <= 5);
+        let dur: u64 = kani::any();
+        kani::assume(dur >= 1);
+        let now: u64 = kani::any();
+        let mut cb = CircuitBreaker::new(threshold, dur);
+        cb.consecutive_failures = threshold - 1;
+        cb.record_failure(now);
+        assert!(cb.is_open(now));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

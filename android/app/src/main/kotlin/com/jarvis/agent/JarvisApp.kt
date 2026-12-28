@@ -7,6 +7,7 @@ import com.jarvis.agent.execution.UniversalExecutionEngine
 import com.jarvis.agent.execution.VirtualDisplayManager
 import com.jarvis.agent.intelligence.ModelManager
 import com.jarvis.agent.mcp.LocalMcpServer
+import com.jarvis.agent.mcp.McpClient
 import com.jarvis.agent.plugins.PluginRegistry
 import com.jarvis.agent.voice.SherpaVoiceEngine
 import com.jarvis.agent.voice.VoiceEngine
@@ -32,6 +33,8 @@ class JarvisApp : Application() {
         private set
     lateinit var mcpServer: LocalMcpServer
         private set
+    lateinit var mcpClient: McpClient
+        private set
     lateinit var pluginRegistry: PluginRegistry
         private set
     lateinit var virtualDisplayManager: VirtualDisplayManager
@@ -41,7 +44,8 @@ class JarvisApp : Application() {
         super.onCreate()
         database = JarvisDatabase(this)
         webIntelligence = WebIntelligence(database)
-        agentLoop = AgentLoop(this, webIntelligence)
+        mcpClient = McpClient()
+        agentLoop = AgentLoop(this, webIntelligence, mcpClient)
         engine = UniversalExecutionEngine(this, database).apply {
             attachAgentLoop(agentLoop)
         }

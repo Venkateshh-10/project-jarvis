@@ -3,6 +3,11 @@ package com.jarvis.agent.web
 import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.data.JarvisDatabase
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -180,13 +185,40 @@ class WebIntelligence(private val db: JarvisDatabase) {
         return WebAnswer(true, query, summary, sources)
     }
 
-    private fun fetchMultiSourceSearch(query: String): WebAnswer {
+    /** Progressive streaming summary emitted to UI as lookup -> sources -> answer resolve. */
+    fun streamAnswer(query: String): Flow<String> = flow {
+        emit("Searching live read-only web sources for '$query'...")
+        val ans = answer(query)
+        if (ans.ok) {
+            emit(if (ans.fromCache) "Cache hit (${ans.elapsedMs} ms)" else "Verified ${ans.sources.size} HTTPS source(s) (${ans.elapsedMs} ms)")
+            emit(ans.summary)
+        } else {
+            emit(ans.summary)
+        }
+    }
+
+    private suspend fun fetchMultiSourceSearch(query: String): WebAnswer = coroutineScope {
         val enc = URLEncoder.encode(query, "UTF-8")
+        val wikiTitle = query.replace(Regex("(?i)^(who is|who invented|what is|what are|tell me about|research)\\s+"), "").trim().replace("?", "")
+
+        // Concurrent multi-source retrieval: DuckDuckGo JSON + DuckDuckGo HTML + Wikipedia REST in parallel.
+        val ddgJsonJob = async(Dispatchers.IO) {
+            httpGet("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1")
+        }
+        val ddgHtmlJob = async(Dispatchers.IO) {
+            httpGet("https://html.duckduckgo.com/html/?q=$enc")
+        }
+        val wikiJob = async(Dispatchers.IO) {
+            if (wikiTitle.length in 2..60) {
+                val wEnc = URLEncoder.encode(wikiTitle.replace(" ", "_"), "UTF-8")
+                httpGet("https://en.wikipedia.org/api/rest_v1/page/summary/$wEnc")
+            } else null
+        }
+
+        val (ddgJson, ddgHtml, wikiJson) = Triple(ddgJsonJob.await(), ddgHtmlJob.await(), wikiJob.await())
         val sources = mutableListOf<WebSource>()
         var abstract = ""
 
-        // Source 1: DuckDuckGo Instant Answer JSON
-        val ddgJson = httpGet("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1")
         if (ddgJson != null) {
             runCatching {
                 val obj = json.parseToJsonElement(ddgJson).jsonObject
@@ -194,7 +226,7 @@ class WebIntelligence(private val db: JarvisDatabase) {
                 val absUrl = obj["AbstractURL"]?.jsonPrimitive?.content.orEmpty()
                 val heading = obj["Heading"]?.jsonPrimitive?.content.orEmpty()
                 if (abstract.isNotBlank() && absUrl.startsWith("https://")) {
-                    sources += WebSource(heading.ifBlank { "DuckDuckGo Instant Answer" }, absUrl, abstract.take(240))
+                    sources += WebSource(heading.ifBlank { "DuckDuckGo Instant Answer" }, absUrl, trimAtBoundary(abstract, 240))
                 }
                 obj["RelatedTopics"]?.jsonArray?.take(3)?.forEach { el ->
                     val o = el.jsonObject
@@ -207,46 +239,34 @@ class WebIntelligence(private val db: JarvisDatabase) {
             }
         }
 
-        // Source 2: Cross-check with DuckDuckGo HTML snippets when instant abstract is empty
-        if (sources.isEmpty()) {
-            val html = httpGet("https://html.duckduckgo.com/html/?q=$enc")
-            if (html != null) {
-                sources += parseDdgHtmlResults(html, limit = 4)
-            }
-        }
-
-        // Source 3: Wikipedia REST summary fallback for encyclopedic knowledge
-        if (abstract.isBlank()) {
-            val wikiTitle = query.replace(Regex("(?i)^(who is|who invented|what is|what are|tell me about)\\s+"), "").trim().replace("?", "")
-            if (wikiTitle.length in 2..60) {
-                val wEnc = URLEncoder.encode(wikiTitle.replace(" ", "_"), "UTF-8")
-                val wJson = httpGet("https://en.wikipedia.org/api/rest_v1/page/summary/$wEnc")
-                if (wJson != null) {
-                    runCatching {
-                        val o = json.parseToJsonElement(wJson).jsonObject
-                        val ext = o["extract"]?.jsonPrimitive?.content.orEmpty()
-                        val pageUrl = o["content_urls"]?.jsonObject?.get("desktop")?.jsonObject?.get("page")?.jsonPrimitive?.content.orEmpty()
-                        val title = o["title"]?.jsonPrimitive?.content ?: wikiTitle
-                        if (ext.isNotBlank()) {
-                            abstract = trimAtBoundary(ext, 560)
-                            if (pageUrl.startsWith("https://")) {
-                                sources.add(0, WebSource("Wikipedia: $title", pageUrl, trimAtBoundary(abstract, 240)))
-                            }
-                        }
+        if (wikiJson != null) {
+            runCatching {
+                val o = json.parseToJsonElement(wikiJson).jsonObject
+                val ext = o["extract"]?.jsonPrimitive?.content.orEmpty()
+                val pageUrl = o["content_urls"]?.jsonObject?.get("desktop")?.jsonObject?.get("page")?.jsonPrimitive?.content.orEmpty()
+                val title = o["title"]?.jsonPrimitive?.content ?: wikiTitle
+                if (ext.isNotBlank()) {
+                    if (abstract.isBlank()) abstract = trimAtBoundary(ext, 560)
+                    if (pageUrl.startsWith("https://")) {
+                        sources.add(0, WebSource("Wikipedia: $title", pageUrl, trimAtBoundary(ext, 240)))
                     }
                 }
             }
         }
 
+        if (ddgHtml != null && sources.size < 4) {
+            sources += parseDdgHtmlResults(ddgHtml, limit = 4)
+        }
+
         if (abstract.isBlank() && sources.isEmpty()) {
-            return WebAnswer(false, query, "No online results found for '$query'")
+            return@coroutineScope WebAnswer(false, query, "No online results found for '$query'")
         }
         val combinedText = if (abstract.isNotBlank()) abstract else sources.joinToString("\n") { "- ${it.title}: ${it.snippet}" }
         val (safeText, blocked) = fenceUntrustedContent(combinedText)
         if (blocked) {
-            return WebAnswer(true, query, "Web content contained prompt-injection instructions and was fenced safely.", emptyList(), injectionBlocked = true)
+            return@coroutineScope WebAnswer(true, query, "Web content contained prompt-injection instructions and was fenced safely.", emptyList(), injectionBlocked = true)
         }
-        return WebAnswer(true, query, trimAtBoundary(safeText, 620), sources.distinctBy { it.url }.take(4))
+        WebAnswer(true, query, trimAtBoundary(safeText, 620), sources.distinctBy { it.url }.take(5))
     }
 
     private fun trimAtBoundary(text: String, maxChars: Int): String {

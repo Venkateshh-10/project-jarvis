@@ -1,0 +1,62 @@
+// Project Jarvis — Isolated Rattle / AnTT Reference Specification Model
+// Target platform: x86-64 Linux with AVX2 (research-preview toolchain, NOT Android ARM64).
+// Mirrors rust/crates/jarvis-policy & rust/crates/jarvis-scheduler contracts.
+// Differential conformance checked via verification/shared_vectors/policy_vectors.json.
+
+pub enum Risk { ReadOnly, LocalReversible, ExternalConsequential, IrreversibleOrFinancial }
+pub enum Profile { Standard, Shizuku, Adb, Managed }
+pub enum Decision { Allow, RequireConfirmation, Deny }
+
+pub struct PolicyInput {
+    risk: Risk,
+    untrusted_origin: bool,
+    injection_detected: bool,
+    required_profile: Profile,
+    active_profile: Profile,
+    device_locked: bool,
+    requires_unlocked: bool,
+    owner_confirmed: bool,
+    emergency_stopped: bool,
+    auto_approve: bool,
+}
+
+pub struct ApprovalToken {
+    issued_epoch: u64,
+    expires_at_ms: u64,
+}
+
+pub fn evaluate(inp: PolicyInput) -> Decision
+    ensures
+        inp.emergency_stopped ==> result == Decision::Deny,
+        (inp.required_profile > inp.active_profile) ==> result == Decision::Deny,
+        (inp.untrusted_origin && inp.injection_detected) ==> result == Decision::Deny,
+        (inp.untrusted_origin && inp.risk >= Risk::LocalReversible && !inp.owner_confirmed) ==> result == Decision::Deny,
+        (inp.risk == Risk::IrreversibleOrFinancial && !inp.owner_confirmed) ==> result != Decision::Allow,
+        (inp.risk == Risk::ExternalConsequential && !inp.owner_confirmed && !inp.auto_approve) ==> result != Decision::Allow,
+        (inp.device_locked && inp.requires_unlocked) ==> result == Decision::Deny,
+{
+    if inp.emergency_stopped { return Decision::Deny; }
+    if inp.required_profile > inp.active_profile { return Decision::Deny; }
+    if inp.untrusted_origin && inp.injection_detected { return Decision::Deny; }
+    if inp.untrusted_origin && inp.risk >= Risk::LocalReversible && !inp.owner_confirmed { return Decision::Deny; }
+    if inp.device_locked && inp.requires_unlocked { return Decision::Deny; }
+    if inp.risk == Risk::IrreversibleOrFinancial && !inp.owner_confirmed { return Decision::RequireConfirmation; }
+    if inp.risk == Risk::ExternalConsequential && !inp.owner_confirmed && !inp.auto_approve { return Decision::RequireConfirmation; }
+    Decision::Allow
+}
+
+pub fn validate_token(tok: ApprovalToken, current_epoch: u64, emergency_stopped: bool, now_ms: u64) -> bool
+    ensures
+        emergency_stopped ==> !result,
+        (tok.issued_epoch != current_epoch) ==> !result,
+        (now_ms > tok.expires_at_ms) ==> !result,
+{
+    !emergency_stopped && tok.issued_epoch == current_epoch && now_ms <= tok.expires_at_ms
+}
+
+pub fn accept_sensitive_action(already_committed: bool) -> bool
+    ensures
+        already_committed ==> !result,
+{
+    !already_committed
+}
