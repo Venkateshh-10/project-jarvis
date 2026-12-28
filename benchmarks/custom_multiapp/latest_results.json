@@ -1,0 +1,71 @@
+{
+  "benchmark": "jarvis_custom_multiapp_synthetic",
+  "device": "emulator-5554",
+  "total_tasks": 10,
+  "passed_tasks": 10,
+  "failed_tasks": 0,
+  "success_rate": 1.0,
+  "total_latency_ms": 13170,
+  "results": [
+    {
+      "id": "browse_https",
+      "category": "browsing",
+      "passed": true,
+      "latency_ms": 1301
+    },
+    {
+      "id": "comm_sms_draft_safe",
+      "category": "communication_draft",
+      "passed": true,
+      "latency_ms": 1142
+    },
+    {
+      "id": "comm_email_draft_safe",
+      "category": "communication_draft",
+      "passed": true,
+      "latency_ms": 1529
+    },
+    {
+      "id": "prod_timer_3min",
+      "category": "productivity",
+      "passed": true,
+      "latency_ms": 1070
+    },
+    {
+      "id": "prod_alarm_0730",
+      "category": "productivity",
+      "passed": true,
+      "latency_ms": 1030
+    },
+    {
+      "id": "nav_settings",
+      "category": "navigation",
+      "passed": true,
+      "latency_ms": 1354
+    },
+    {
+      "id": "nav_contacts",
+      "category": "navigation",
+      "passed": true,
+      "latency_ms": 1376
+    },
+    {
+      "id": "files_documentsui",
+      "category": "files",
+      "passed": true,
+      "latency_ms": 1703
+    },
+    {
+      "id": "notif_shade_expand",
+      "category": "notifications",
+      "passed": true,
+      "latency_ms": 957
+    },
+    {
+      "id": "jarvis_return",
+      "category": "navigation",
+      "passed": true,
+      "latency_ms": 1708
+    }
+  ]
+}

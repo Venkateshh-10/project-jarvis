@@ -71,17 +71,30 @@ class WebIntelligence(private val db: JarvisDatabase) {
             l.startsWith("where is ")
     }
 
-    suspend fun answer(query: String, cacheTtlMs: Long = 10 * 60_000L): WebAnswer = withContext(Dispatchers.IO) {
+    suspend fun answer(query: String, cacheTtlMs: Long = 10 * 60_000L, allowNetwork: Boolean = true): WebAnswer = withContext(Dispatchers.IO) {
         val t0 = System.nanoTime()
         val key = query.trim().lowercase()
 
         // 1. Check fresh SQLite cache for ultra-low-latency repeat responses.
         val cached = db.getWebCache(key)
-        if (cached != null && (System.currentTimeMillis() - cached.second) < cacheTtlMs) {
+        if (cached != null && (!allowNetwork || (System.currentTimeMillis() - cached.second) < cacheTtlMs)) {
             val parsed = runCatching { json.decodeFromString<WebAnswer>(cached.first) }.getOrNull()
             if (parsed != null) {
-                return@withContext parsed.copy(fromCache = true, elapsedMs = (System.nanoTime() - t0) / 1_000_000L)
+                return@withContext parsed.copy(
+                    fromCache = true,
+                    offlineFallback = !allowNetwork,
+                    elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+                )
             }
+        }
+        if (!allowNetwork) {
+            return@withContext WebAnswer(
+                ok = false,
+                query = query,
+                summary = "OFFLINE mode active (no cached result for '$query').",
+                offlineFallback = true,
+                elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+            )
         }
 
         // 2. Dispatch to best live source.

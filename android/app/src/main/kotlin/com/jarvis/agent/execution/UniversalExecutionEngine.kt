@@ -6,6 +6,7 @@ import com.jarvis.agent.agent.AgentStepTrace
 import com.jarvis.agent.core.ActionReceipt
 import com.jarvis.agent.core.CancellationState
 import com.jarvis.agent.core.DiagnosticEvent
+import com.jarvis.agent.core.IntelligenceMode
 import com.jarvis.agent.core.PendingConfirmation
 import com.jarvis.agent.core.PowerMode
 import com.jarvis.agent.core.RustBridge
@@ -34,6 +35,9 @@ class UniversalExecutionEngine(
 
     private val _powerMode = MutableStateFlow(PowerMode.BALANCED)
     val powerMode: StateFlow<PowerMode> = _powerMode.asStateFlow()
+
+    private val _intelligenceMode = MutableStateFlow(IntelligenceMode.HYBRID)
+    val intelligenceMode: StateFlow<IntelligenceMode> = _intelligenceMode.asStateFlow()
 
     private val _recentReceipts = MutableStateFlow<List<ActionReceipt>>(emptyList())
     val recentReceipts: StateFlow<List<ActionReceipt>> = _recentReceipts.asStateFlow()
@@ -68,6 +72,11 @@ class UniversalExecutionEngine(
     fun setPowerMode(mode: PowerMode) {
         _powerMode.value = mode
         logEvent("INFO", "POWER", "Adaptive power mode switched to $mode")
+    }
+
+    fun setIntelligenceMode(mode: IntelligenceMode) {
+        _intelligenceMode.value = mode
+        logEvent("INFO", "INTEL", "Intelligence mode switched to $mode")
     }
 
     fun triggerEmergencyStop(source: String = "manual"): CancellationState {
@@ -134,6 +143,7 @@ class UniversalExecutionEngine(
             val res = loop.run(
                 userGoal = cleaned,
                 isStopped = { emergencyStopped },
+                intelligenceMode = _intelligenceMode.value,
                 onStep = { step ->
                     _agentSteps.value = _agentSteps.value + step
                 }

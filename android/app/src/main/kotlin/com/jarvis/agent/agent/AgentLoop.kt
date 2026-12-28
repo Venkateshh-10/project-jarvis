@@ -2,6 +2,7 @@ package com.jarvis.agent.agent
 
 import android.content.Context
 import android.content.Intent
+import com.jarvis.agent.core.IntelligenceMode
 import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.execution.CapabilityAdapters
 import com.jarvis.agent.intelligence.IntelligenceRouter
@@ -64,6 +65,7 @@ class AgentLoop(
         userGoal: String,
         isStopped: () -> Boolean,
         maxSteps: Int = 4,
+        intelligenceMode: IntelligenceMode = IntelligenceMode.HYBRID,
         onStep: ((AgentStepTrace) -> Unit)? = null
     ): AgentLoopResult {
         val t0 = System.nanoTime()
@@ -89,7 +91,7 @@ class AgentLoop(
             emit("OBSERVE", "Detected live information/research query (read-only)")
             if (isStopped()) return halted(trace, t0)
 
-            val webAns = web.answer(userGoal)
+            val webAns = web.answer(userGoal, allowNetwork = intelligenceMode.allowLiveWeb())
             sources += webAns.sources
             emit(
                 if (webAns.injectionBlocked) "AUTHORIZE" else "ACT",
@@ -124,9 +126,11 @@ class AgentLoop(
 
         // 2. Real On-Device LLM (`llama.cpp`) OR Opt-in Cloud Reasoning ReAct loop.
         val hasLocalLlm = NativeLlamaEngine.isModelLoaded()
-        val hasCloud = IntelligenceRouter.cloudGatewayEnabled && IntelligenceRouter.cloudEndpoint.startsWith("https://")
+        val hasCloud = intelligenceMode.allowCloudLlm() &&
+            IntelligenceRouter.cloudGatewayEnabled &&
+            IntelligenceRouter.cloudEndpoint.startsWith("https://")
         if (!hasLocalLlm && !hasCloud) {
-            emit("OBSERVE", "No LLM weights loaded and Cloud Gateway disabled")
+            emit("OBSERVE", "Mode=$intelligenceMode: no local LLM weights loaded and Cloud unavailable")
             return AgentLoopResult(
                 ok = false,
                 engineUsed = "none",

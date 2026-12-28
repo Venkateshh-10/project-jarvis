@@ -6,7 +6,7 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 | Artifact | Size | Details | SHA-256 |
 | --- | --- | --- | --- |
-| `app-debug.apk` | 133 MB | Rust L0/Policy + `llama.cpp` (mid-prefill abort + `AgentLoop` ReAct w/ OCR tap & MCP client) + Sherpa-ONNX 2.0.4 (`JarvisVoiceService`) + concurrent `WebIntelligence` (SQLite DB v2) + `LocalLlmBackendSelector` + ML Kit OCR w/ bounding boxes | `5c7f80bb1b5db89d50b3b4ffbfaff876c4db7ff53cfd2321eceb2a468c1b0b0b` |
+| `app-debug.apk` | 133 MB | Final master build: Rust L0/Policy + `llama.cpp` (`AgentLoop` w/ OCR tap, MCP client, `IntelligenceMode`) + Sherpa-ONNX 2.0.4 (hands-free + PTT Mic) + concurrent `WebIntelligence` (DB v2) + `DevCC` w/ live `McpClient` | `701f1e7336fbda76bb99a99df4849972b8535ddd83821c050476843c908f5d8d` |
 | `libjarvis_core.so` | 724 KB | Rust `aarch64-linux-android`, API 28, LTO, `0x4000` (16 KB) aligned | `20807e56896763e0559bbf162611d53770d760d607db45b3d09f7cd0b3f992f6` |
 | `libjarvis_llama.so` | 7.0 MB | `ggml-org/llama.cpp` `b13742` + `ggml_abort_callback`, `0x4000` (16 KB) aligned | `a784cd99504e08c3cd0827c3624508352d4aa287f26d551727fcfaaddfcda5fb` |
 
@@ -85,6 +85,11 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 | Hands-Free `JarvisVoiceService` | Foreground `microphone` service | Live UI toggle PASS | Active green waveform + status notification + clean `ACTION_STOP` halt |
 
 *(Regression suite: `JarvisInstrumentedTest` **11/11 PASS** in `23.965 s` with Wi-Fi + mobile data disabled; `testDebugUnitTest` PASS; `AndroidRuntime:E` empty.)*
+
+## Custom Multi-App Synthetic Benchmark (`benchmarks/custom_multiapp/latest_results.json`)
+
+- **Measured result (`emulator-5554`, API 35):** **`10/10 (100.0%)`**, **`13,170 ms` total** across browsing (`https://example.com`), safe communication drafts (SMS & email — never auto-sent), productivity (3-min timer, 7:30 alarm), navigation (Settings, Contacts, `MainActivity`), Files (`DocumentsUI`), and notifications shade.
+- **Recorded in-app DevCC stats (`n=93` mixed live/cached/deterministic runs):** `route p50=8 µs, p95=114 µs | total p50=4 ms, p95=2,007 ms, p99=3,223 ms`.
 
 ## AndroidWorld Compatible Subset (`benchmarks/android_world/latest_results.json`)
 

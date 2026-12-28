@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.jarvis.agent.agent.AgentStepTrace
 import com.jarvis.agent.core.ActionReceipt
+import com.jarvis.agent.core.IntelligenceMode
 import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.execution.UniversalExecutionEngine
 import com.jarvis.agent.services.JarvisVoiceService
@@ -68,6 +69,7 @@ fun AssistantScreen(
     val receipts by engine.recentReceipts.collectAsState()
     val pending by engine.pendingConfirmation.collectAsState()
     val powerMode by engine.powerMode.collectAsState()
+    val intelMode by engine.intelligenceMode.collectAsState()
 
     val voiceState by voiceEngine.state.collectAsState()
     val partial by voiceEngine.partialTranscript.collectAsState()
@@ -82,6 +84,9 @@ fun AssistantScreen(
 
     var commandText by remember { mutableStateOf("") }
     var voiceNotice by remember { mutableStateOf<String?>(null) }
+    var pttActive by remember { mutableStateOf(false) }
+    var pttRms by remember { mutableFloatStateOf(0f) }
+    var pttPartial by remember { mutableStateOf("") }
 
     val startHandsFree = {
         val intent = Intent(context, JarvisVoiceService::class.java)
@@ -166,6 +171,8 @@ fun AssistantScreen(
                     if (isStopped) {
                         engine.resetEmergencyStop()
                     } else {
+                        pttActive = false
+                        pttRms = 0f
                         voiceEngine.stopAll()
                         sherpaVoice.stopAll()
                         if (handsFreeActive) {
@@ -189,8 +196,12 @@ fun AssistantScreen(
         Spacer(Modifier.height(10.dp))
 
         // Live Voice Waveform Card + Hands-Free Sherpa-ONNX Wake-Word Toggle
-        val effectiveListening = handsFreeActive || voiceState == VoiceState.LISTENING
-        val effectiveRms = if (handsFreeActive) handsFreeRms else rmsLevel
+        val effectiveListening = handsFreeActive || pttActive || voiceState == VoiceState.LISTENING
+        val effectiveRms = when {
+            handsFreeActive -> handsFreeRms
+            pttActive -> pttRms
+            else -> rmsLevel
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -216,15 +227,16 @@ fun AssistantScreen(
                     Text(
                         when {
                             isStopped -> "EMERGENCY STOP ACTIVE — ALL HALTED"
-                            isThinking -> "THINKING / PLANNING..."
+                            isThinking -> "THINKING / PLANNING ($intelMode)..."
                             handsFreeActive -> "HANDS-FREE 'HEY JARVIS' (SHERPA-ONNX)"
+                            pttActive -> "LISTENING OFFLINE (SHERPA-ONNX)..."
                             voiceState == VoiceState.LISTENING -> "LISTENING ($localeTag)..."
-                            else -> "OFFLINE-FIRST • L0 + AGENT READY"
+                            else -> "$intelMode • L0 + AGENT READY"
                         },
                         color = when {
                             isStopped -> JarvisColors.Crimson
                             isThinking -> JarvisColors.Amber
-                            handsFreeActive -> JarvisColors.Emerald
+                            handsFreeActive || pttActive -> JarvisColors.Emerald
                             else -> JarvisColors.Cyan
                         },
                         fontSize = 10.sp,
@@ -239,14 +251,37 @@ fun AssistantScreen(
                     )
                 }
                 VoiceWaveform(active = effectiveListening || isThinking, stopped = isStopped, rmsLevel = if (isThinking) 0.65f else effectiveRms)
-                Text(
-                    "$micLabel • EN${if (lastTtfaMs > 0) " • TTFA=${lastTtfaMs}ms" else ""}",
-                    color = JarvisColors.TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "$micLabel • EN${if (lastTtfaMs > 0) " • TTFA=${lastTtfaMs}ms" else ""}",
+                        color = JarvisColors.TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IntelligenceMode.entries.forEach { mode ->
+                            Text(
+                                mode.name.take(3),
+                                color = if (intelMode == mode) JarvisColors.Cyan else JarvisColors.TextSecondary,
+                                fontSize = 9.sp,
+                                fontWeight = if (intelMode == mode) FontWeight.Bold else FontWeight.Normal,
+                                fontFamily = FontFamily.Monospace,
+                                modifier = Modifier
+                                    .clickable { engine.setIntelligenceMode(mode) }
+                                    .padding(horizontal = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        val liveLine = voiceNotice ?: handsFreeTranscript.takeIf { it.isNotBlank() }?.let { "Voice: $it" } ?: partial.takeIf { it.isNotBlank() }?.let { "Heard: $it" }
+        val liveLine = voiceNotice
+            ?: pttPartial.takeIf { it.isNotBlank() }?.let { "Sherpa: $it" }
+            ?: handsFreeTranscript.takeIf { it.isNotBlank() }?.let { "Voice: $it" }
+            ?: partial.takeIf { it.isNotBlank() }?.let { "Heard: $it" }
         if (!liveLine.isNullOrBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -379,16 +414,55 @@ fun AssistantScreen(
             IconButton(
                 onClick = {
                     voiceNotice = null
-                    voiceEngine.startListening(
-                        onFinalResult = { heard -> runSmart(heard, true) },
-                        onError = { err -> voiceNotice = err }
-                    )
+                    if (pttActive) {
+                        sherpaVoice.stopAll()
+                        pttActive = false
+                        pttRms = 0f
+                        return@IconButton
+                    }
+                    // Production push-to-talk uses verified offline Sherpa-ONNX Zipformer STT -> executeSmart() -> VITS TTS.
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        return@IconButton
+                    }
+                    if (sherpaVoice.findSttDir() != null) {
+                        pttActive = true
+                        pttPartial = "Warming offline STT..."
+                        scope.launch {
+                            sherpaVoice.prewarmAll()
+                            sherpaVoice.warmAckCache()
+                            sherpaVoice.startLiveStreamingCapture(
+                                useWakeWord = false,
+                                onRms = { pttRms = it },
+                                onPartial = { pttPartial = it },
+                                onWake = {},
+                                onFinal = { heard ->
+                                    pttPartial = heard
+                                    pttActive = false
+                                    pttRms = 0f
+                                    sherpaVoice.stopAll()
+                                    runSmart(heard, true)
+                                },
+                                onError = { err ->
+                                    pttActive = false
+                                    pttRms = 0f
+                                    voiceNotice = err
+                                }
+                            )
+                        }
+                    } else {
+                        // Explicit fallback if offline Sherpa weights have not been installed yet.
+                        voiceEngine.startListening(
+                            onFinalResult = { heard -> runSmart(heard, true) },
+                            onError = { err -> voiceNotice = err }
+                        )
+                    }
                 },
                 modifier = Modifier
-                    .background(JarvisColors.SurfaceElevated, RoundedCornerShape(12.dp))
-                    .border(1.dp, JarvisColors.Cyan, RoundedCornerShape(12.dp))
+                    .background(if (pttActive) JarvisColors.Emerald.copy(alpha = 0.25f) else JarvisColors.SurfaceElevated, RoundedCornerShape(12.dp))
+                    .border(1.dp, if (pttActive) JarvisColors.Emerald else JarvisColors.Cyan, RoundedCornerShape(12.dp))
             ) {
-                Icon(Icons.Default.Mic, contentDescription = "Voice", tint = JarvisColors.Cyan)
+                Icon(Icons.Default.Mic, contentDescription = "Offline Voice", tint = if (pttActive) JarvisColors.Emerald else JarvisColors.Cyan)
             }
             IconButton(
                 onClick = {

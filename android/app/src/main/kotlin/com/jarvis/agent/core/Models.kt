@@ -47,6 +47,16 @@ enum class PowerMode {
 }
 
 @Serializable
+enum class IntelligenceMode {
+    ONLINE,
+    OFFLINE,
+    HYBRID;
+
+    fun allowLiveWeb(): Boolean = this != OFFLINE
+    fun allowCloudLlm(): Boolean = this != OFFLINE
+}
+
+@Serializable
 enum class CancellationState {
     NONE,
     CANCELLATION_REQUESTED,
