@@ -23,7 +23,13 @@ Project Jarvis itself is licensed under **Apache License 2.0**.
 | AndroidX WorkManager | Deferred/event-driven background work | Apache-2.0 |
 | Kotlin Coroutines Android | Structured async concurrency | Apache-2.0 |
 | Kotlinx Serialization JSON | Typed Kotlin serialization | Apache-2.0 |
-| JUnit 4 (test only) | Unit testing | EPL-1.0 |
+| `dev.rikka.shizuku:api` / `provider` | Optional Shizuku binder integration | Apache-2.0 |
+| `com.google.mlkit:text-recognition` | Bundled offline on-device OCR | Apache-2.0 |
+| `k2-fsa/sherpa-onnx` v2.0.4 AAR | Offline streaming STT, KWS wake word, VITS TTS | Apache-2.0 |
+| `ggml-org/llama.cpp` `b13742` (`libjarvis_llama.so`) | In-process GGUF LLM inference engine | MIT |
+| `Qwen/Qwen2.5-0.5B-Instruct-GGUF` (downloaded separately) | Quantized local LLM weights | Apache-2.0 |
+| `vits-ljs` / `sherpa-onnx` voice packs (downloaded separately) | Offline speech model weights | Open / Apache-2.0 |
+| JUnit 4 / UIAutomator / AndroidX Test (test only) | Unit & instrumentation testing | EPL-1.0 / Apache-2.0 |
 
 ## Optional Runtime Integrations (Not Bundled as Weights)
 

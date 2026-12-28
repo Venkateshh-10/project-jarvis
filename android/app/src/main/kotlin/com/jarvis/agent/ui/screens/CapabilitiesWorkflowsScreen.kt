@@ -21,8 +21,12 @@ import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.data.JarvisDatabase
 import com.jarvis.agent.execution.CapabilityAdapters
 import com.jarvis.agent.execution.UniversalExecutionEngine
+import com.jarvis.agent.execution.VirtualDisplayManager
+import com.jarvis.agent.plugins.PluginRegistry
+import com.jarvis.agent.services.FloatingHudService
 import com.jarvis.agent.services.JarvisAccessibilityService
 import com.jarvis.agent.ui.theme.JarvisColors
+import com.jarvis.agent.voice.SherpaVoiceEngine
 import com.jarvis.agent.workflow.WorkflowExecutor
 import com.jarvis.agent.workflow.WorkflowRecorderHelper
 import kotlinx.coroutines.launch
@@ -31,7 +35,10 @@ import kotlinx.coroutines.launch
 fun CapabilitiesWorkflowsScreen(
     engine: UniversalExecutionEngine,
     workflowExecutor: WorkflowExecutor,
-    db: JarvisDatabase
+    db: JarvisDatabase,
+    sherpaVoice: SherpaVoiceEngine,
+    virtualDisplayManager: VirtualDisplayManager,
+    pluginRegistry: PluginRegistry
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -43,6 +50,10 @@ fun CapabilitiesWorkflowsScreen(
     var simOutput by remember { mutableStateOf<String?>(null) }
     var wfOutput by remember { mutableStateOf<String?>(null) }
     var ocrOutput by remember { mutableStateOf<String?>(null) }
+    var voiceTestOutput by remember { mutableStateOf<String?>(null) }
+    var vdStatus by remember { mutableStateOf(virtualDisplayManager.status().message) }
+    var pluginTick by remember { mutableIntStateOf(0) }
+    val plugins = remember(pluginTick) { pluginRegistry.list() }
     var refreshTick by remember { mutableIntStateOf(0) }
     val savedWorkflows = remember(refreshTick) { db.listSavedWorkflows() }
 
@@ -163,6 +174,54 @@ fun CapabilitiesWorkflowsScreen(
                 wfOutput?.let { Text(it, color = JarvisColors.Cyan, fontSize = 10.sp, fontFamily = FontFamily.Monospace) }
                 if (savedWorkflows.isNotEmpty()) {
                     Text("Saved workflows: ${savedWorkflows.joinToString { it.second }}", color = JarvisColors.TextSecondary, fontSize = 10.sp)
+                }
+            }
+        }
+
+        // Offline Sherpa-ONNX Voice, VirtualDisplay, HUD & Plugin Controls
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(JarvisColors.Surface, RoundedCornerShape(12.dp))
+                    .border(1.dp, JarvisColors.Border, RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text("OFFLINE VOICE (SHERPA-ONNX), VIRTUAL DISPLAY & HUD", color = JarvisColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                Text(sherpaVoice.statusSummary(), color = JarvisColors.Emerald, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Button(onClick = {
+                        scope.launch {
+                            val (ok, msg, _) = sherpaVoice.synthesizeOffline("Project Jarvis offline voice ready", playAudio = true)
+                            voiceTestOutput = if (ok) msg else "TTS error: $msg"
+                        }
+                    }) { Text("Test Offline TTS", fontSize = 11.sp) }
+                    OutlinedButton(onClick = {
+                        val st = if (virtualDisplayManager.status().active) {
+                            virtualDisplayManager.release()
+                            virtualDisplayManager.status()
+                        } else {
+                            virtualDisplayManager.create(720, 1280, 320)
+                        }
+                        vdStatus = st.message
+                    }) { Text("Toggle VD", fontSize = 11.sp) }
+                    OutlinedButton(onClick = {
+                        runCatching {
+                            context.startForegroundService(Intent(context, FloatingHudService::class.java))
+                        }
+                    }) { Text("Start HUD", fontSize = 11.sp) }
+                }
+                voiceTestOutput?.let { Text(it, color = JarvisColors.Emerald, fontSize = 10.sp, fontFamily = FontFamily.Monospace) }
+                Text("VirtualDisplay: $vdStatus", color = JarvisColors.TextSecondary, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                plugins.forEach { p ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${p.name} v${p.version} (${p.maxRiskTier})", color = JarvisColors.TextPrimary, fontSize = 10.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            if (p.approved) pluginRegistry.revoke(p.pluginId) else pluginRegistry.approve(p.pluginId)
+                            pluginTick++
+                        }) { Text(if (p.approved) "Revoke" else "Approve", fontSize = 10.sp) }
+                    }
                 }
             }
         }

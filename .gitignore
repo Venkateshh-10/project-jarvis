@@ -20,12 +20,15 @@ secrets/
 # Generated binaries / large model weights (keep checksums in docs/releases if needed)
 *.apk
 *.aab
+*.aar
 *.gguf
 *.onnx
 *.litertlm
 *.bin
 *.pt
 *.tflite
+*.tar.bz2
+build-llama-arm64/
 android/app/src/main/jniLibs/**/*.so
 
 # Logs & temporary captures

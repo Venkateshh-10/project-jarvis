@@ -118,8 +118,14 @@ dependencies {
     // Optional Shizuku binder API (never activates unless owner installs & authorizes Shizuku)
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // Official Sherpa-ONNX 2.0.4 Android AAR (offline streaming STT, KWS wake word, Piper/VITS TTS)
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:rules:1.6.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }
