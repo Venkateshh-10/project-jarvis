@@ -177,7 +177,16 @@ class JarvisAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 260))
             .build()
-        return dispatchGesture(gesture, null, null)
+        val hud = FloatingHudService.instance
+        hud?.setPassThroughForGesture(true)
+        return dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                hud?.setPassThroughForGesture(false)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                hud?.setPassThroughForGesture(false)
+            }
+        }, null)
     }
 
     fun dispatchTapCoordinates(x: Float, y: Float): Boolean {
@@ -185,7 +194,16 @@ class JarvisAccessibilityService : AccessibilityService() {
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 60))
             .build()
-        return dispatchGesture(gesture, null, null)
+        val hud = FloatingHudService.instance
+        hud?.setPassThroughForGesture(true)
+        return dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                hud?.setPassThroughForGesture(false)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                hud?.setPassThroughForGesture(false)
+            }
+        }, null)
     }
 
     suspend fun waitForText(selector: String, timeoutMs: Long = 3_000L): Boolean {

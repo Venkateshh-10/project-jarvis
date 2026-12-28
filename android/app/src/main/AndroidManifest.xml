@@ -180,14 +180,14 @@
             </intent-filter>
         </service>
 
-        <!-- Floating HUD Overlay Service (explicit owner start/stop) -->
+        <!-- Floating Skydive Orb & Pill Overlay Service (explicit owner start/stop) -->
         <service
             android:name=".services.FloatingHudService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse|microphone">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Owner-controlled agent HUD overlay with emergency stop" />
+                android:value="Owner-controlled Skydive-style floating assistant orb and voice pill with emergency stop" />
         </service>
 
         <!-- Hands-free offline Sherpa-ONNX Voice Assistant Foreground Service -->

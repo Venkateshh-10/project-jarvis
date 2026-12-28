@@ -8,6 +8,8 @@ import com.jarvis.agent.execution.VirtualDisplayManager
 import com.jarvis.agent.intelligence.ModelManager
 import com.jarvis.agent.mcp.LocalMcpServer
 import com.jarvis.agent.mcp.McpClient
+import com.jarvis.agent.overlay.SkydiveSessionController
+import com.jarvis.agent.perception.ScreenOcrEngine
 import com.jarvis.agent.plugins.PluginRegistry
 import com.jarvis.agent.voice.SherpaVoiceEngine
 import com.jarvis.agent.voice.VoiceEngine
@@ -26,6 +28,8 @@ class JarvisApp : Application() {
     lateinit var voiceEngine: VoiceEngine
         private set
     lateinit var sherpaVoice: SherpaVoiceEngine
+        private set
+    lateinit var skydiveController: SkydiveSessionController
         private set
     lateinit var modelManager: ModelManager
         private set
@@ -51,6 +55,7 @@ class JarvisApp : Application() {
         }
         voiceEngine = VoiceEngine(this)
         sherpaVoice = SherpaVoiceEngine(this)
+        skydiveController = SkydiveSessionController(this, engine, sherpaVoice)
         modelManager = ModelManager(this)
         workflowExecutor = WorkflowExecutor(this, engine, database)
         mcpServer = LocalMcpServer(engine).apply {

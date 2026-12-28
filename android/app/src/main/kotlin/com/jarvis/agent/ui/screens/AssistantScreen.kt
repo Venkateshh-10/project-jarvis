@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
@@ -33,6 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,6 +48,8 @@ import com.jarvis.agent.core.ActionReceipt
 import com.jarvis.agent.core.IntelligenceMode
 import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.execution.UniversalExecutionEngine
+import com.jarvis.agent.services.FloatingHudService
+import com.jarvis.agent.services.JarvisAccessibilityService
 import com.jarvis.agent.services.JarvisVoiceService
 import com.jarvis.agent.ui.theme.JarvisColors
 import com.jarvis.agent.voice.SherpaVoiceEngine
@@ -80,7 +86,27 @@ fun AssistantScreen(
     val handsFreeActive by JarvisVoiceService.active.collectAsState()
     val handsFreeRms by JarvisVoiceService.rms.collectAsState()
     val handsFreeTranscript by JarvisVoiceService.liveTranscript.collectAsState()
+    val orbRunning by FloatingHudService.running.collectAsState()
+    val a11yConnected by JarvisAccessibilityService.connected.collectAsState()
     val micLabel = remember { voiceEngine.activeInputDeviceLabel() }
+
+    var hasMicPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasOverlayPerm by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasMicPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                hasOverlayPerm = Settings.canDrawOverlays(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var commandText by remember { mutableStateOf("") }
     var voiceNotice by remember { mutableStateOf<String?>(null) }
@@ -95,11 +121,32 @@ fun AssistantScreen(
     val micPermLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasMicPerm = granted
         if (granted) {
             voiceNotice = null
             startHandsFree()
         } else {
             voiceNotice = "RECORD_AUDIO permission denied"
+        }
+    }
+
+    val toggleOrb: () -> Unit = {
+        hasOverlayPerm = Settings.canDrawOverlays(context)
+        hasMicPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (orbRunning) {
+            context.startService(Intent(context, FloatingHudService::class.java).setAction(FloatingHudService.ACTION_HIDE))
+        } else if (!hasOverlayPerm) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        } else {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, FloatingHudService::class.java).setAction(FloatingHudService.ACTION_SHOW_ORB)
+            )
         }
     }
 
@@ -243,12 +290,20 @@ fun AssistantScreen(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
                     )
-                    FilterChip(
-                        selected = handsFreeActive,
-                        onClick = { toggleHandsFree() },
-                        label = { Text(if (handsFreeActive) "WAKE ON" else "WAKE OFF", fontSize = 9.sp) },
-                        modifier = Modifier.height(24.dp)
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = orbRunning,
+                            onClick = { toggleOrb() },
+                            label = { Text(if (orbRunning) "ORB ON" else "ORB", fontSize = 9.sp) },
+                            modifier = Modifier.height(24.dp)
+                        )
+                        FilterChip(
+                            selected = handsFreeActive,
+                            onClick = { toggleHandsFree() },
+                            label = { Text(if (handsFreeActive) "WAKE ON" else "WAKE OFF", fontSize = 9.sp) },
+                            modifier = Modifier.height(24.dp)
+                        )
+                    }
                 }
                 VoiceWaveform(active = effectiveListening || isThinking, stopped = isStopped, rmsLevel = if (isThinking) 0.65f else effectiveRms)
                 Row(
@@ -274,6 +329,59 @@ fun AssistantScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // One-time setup pill (auto-disappears once Mic + Overlay + Accessibility are granted)
+        if (!hasMicPerm || !hasOverlayPerm || !a11yConnected) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(JarvisColors.SurfaceElevated, RoundedCornerShape(10.dp))
+                    .border(1.dp, JarvisColors.Amber.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "Setup:",
+                    color = JarvisColors.Amber,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (!hasMicPerm) {
+                    Text(
+                        "Mic",
+                        color = JarvisColors.Cyan,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.clickable { micPermLauncher.launch(Manifest.permission.RECORD_AUDIO) }.padding(horizontal = 4.dp)
+                    )
+                }
+                if (!hasOverlayPerm) {
+                    Text(
+                        "Overlay",
+                        color = JarvisColors.Cyan,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.clickable { toggleOrb() }.padding(horizontal = 4.dp)
+                    )
+                }
+                if (!a11yConnected) {
+                    Text(
+                        "Accessibility",
+                        color = JarvisColors.Cyan,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.clickable {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }
+                        }.padding(horizontal = 4.dp)
+                    )
                 }
             }
         }

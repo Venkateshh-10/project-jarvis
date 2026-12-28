@@ -35,7 +35,8 @@
 | Google LiteRT-LM `0.21.0` evaluation | Evaluated & excluded | D8 rejected JDK 25 bytecode (`class file major version 69`); `LocalLlmBackendSelector` probes backends honestly, `llama.cpp` remains active (`docs/LITERT_LM_EVAL.md`) |
 | Dynamic `AppResolver` (no hardcoded packages + fuzzy match + DocumentsUI fallback) | Emulator verified (in-app + test) | `dynamicAppResolverWorksWithoutHardcodedPackages` PASS: `files` → `com.google.android.documentsui`, typo `calender` → `com.google.android.calendar`, arbitrary labels & `null` for missing apps |
 | AndroidWorld & Custom Multi-App benchmarks (zero ADB fallback) | **10/10 PASS each** | `agent/execute` live RPC: AndroidWorld **`10/10 (21,882 ms)`**, Custom **`10/10 (25,388 ms)`**; full 116-task API 33 run pending API 33 AVD + 20 benchmark APKs |
-| Physical Redmi Note 14 Pro+ 5G / HyperOS / mic / battery / thermal soak | Pending physical device | Requires physical phone & real-mic tests |
+| Skydive-style One-Tap floating orb & pill (`FloatingHudService`, `FloatingPillView`, `SkydiveSessionController`) | Emulator verified (visual + test) | Collapsed `48 dp` edge-docked orb (mic OFF, 0 idle redraws) → 1 tap expands minimal pill + waveform (`59 ms` tap-to-listen) → 2nd tap (`44 ms` / `7 ms` warm) or spoken `"stop"` (`4 ms` / `0 ms` warm) halts & collapses; AEC/NS, QS tile/widget `ACTION_ACTIVATE`, A11y gesture pass-through, auto-hiding setup bar. MIT refs: OpenSky, Freefall. |
+| Physical Redmi Note 14 Pro+ 5G / HyperOS / mic / battery / thermal soak | Pending physical device | No physical phone connected yet; ready for ADB attach & real-device test pass |
 | Optional Level 3 Cloud Gateway | Implemented | Disabled by default; requires owner endpoint/key |
 | Shizuku third-party VirtualDisplay app launch | Implemented | Requires Shizuku authorized on device |
 | Tamil / Tanglish | Deferred | Explicitly deferred by owner |

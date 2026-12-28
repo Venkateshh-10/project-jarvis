@@ -6,7 +6,7 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 | Artifact | Size | Details | SHA-256 |
 | --- | --- | --- | --- |
-| `app-debug.apk` | 133 MB | Rust L0/Policy (dynamic app launch, compound escalation) + `AppResolver` + `ToolSchemaRegistry` + `SubgoalTracker` + balanced JSON parser + `Qwen2.5-0.5B` default (`1.5B` cataloged & verified) + Sherpa-ONNX 2.0.4 + concurrent `WebIntelligence` + `LocalMcpServer` (`agent/execute`) | `95a5f2106846a6f0711aedc99ad059de6fb10e228d5773abe0ff818860435a59` |
+| `app-debug.apk` | 133 MB | Skydive One-Tap floating orb & pill (`FloatingHudService`, `FloatingPillView`, `SkydiveSessionController`, `SkydiveTextUtils`) + Rust L0/Policy + `AppResolver` + `ToolSchemaRegistry` + `SubgoalTracker` + `Qwen2.5-0.5B` default (`1.5B` cataloged) + Sherpa-ONNX 2.0.4 (AEC/NS) + concurrent `WebIntelligence` + `LocalMcpServer` | `b5641562d895a0b8632b1b062919f336ac6fdec4503983649250df4cdde7015d` |
 | `libjarvis_core.so` | 720 KB | Rust `aarch64-linux-android`, API 28, LTO, `0x4000` (16 KB) aligned | `4f4f1907d138f7c6970c89d65e49e93c9475dcaa4b595c3636854de4d4c00893` |
 | `libjarvis_llama.so` | 7.0 MB | `ggml-org/llama.cpp` `b13742` + `ggml_abort_callback`, `0x4000` (16 KB) aligned | `a784cd99504e08c3cd0827c3624508352d4aa287f26d551727fcfaaddfcda5fb` |
 
@@ -145,9 +145,26 @@ Both runners send **natural-language requests directly to `LocalMcpServer` (`age
 - `KWS_SWEEP`: `5/6` TP, `0/5` FP on `▁HE Y ▁JA R VI S :2.0 #0.10` (`KWS_HEY_JARVIS_POS=23 ms`, `KWS_REAL_HUMAN_POS=60 ms`)
 - `AndroidRuntime:E`: empty (0 crashes)
 
+## Skydive-Style One-Tap Floating Assistant (`JarvisSkydiveOverlayTest`, `1/1 PASS` in `4.869–5.664 s`)
+
+Design references reviewed (MIT-licensed, zero verbatim code copied, zero extra dependencies added):
+- `saadkamal/opensky` (MIT) — compact dark voice bar + live waveform + minimal status
+- `walidboulanouar/freefall` (MIT) — safety/confirmation gates + instant kill switch
+- `colonelpanic8/freefall` (MIT) — collapsible Android floating capsule + edge docking
+
+| Metric | Measured Result (`jarvis-api35`, APK `b5641562…015d`) |
+| --- | ---: |
+| Cold idle state (collapsed `48 dp` orb) | Mic **OFF** (`dumpsys audio` confirmed), animation loop **stopped** (`0` redraws/sec) |
+| One-tap → `LISTENING` (`AudioRecord` + AEC/NS + Zipformer STT) | **`59 ms`** (`wallMs=142 ms`; first cold boot `245 ms`) |
+| Second-tap interrupt (silence + cancel + `STOPPED`) | **`44 ms`** *(warm `7 ms`; cold `dlopen` bug fixed from `428 ms`)* |
+| Spoken `"stop"` interrupt (partial/final) | **`4 ms`** *(warm `0 ms`)* |
+| Fast action (`Check battery status`) | **`17 ms`** |
+| Multi-app navigation (`Settings` → `Files`) | **`17 ms` / `114 ms`** |
+| `ACTION_HIDE` immediate teardown | Overlay detached + service stopped immediately |
+| Visual overlay check | Rendered cleanly over Home & Files (zero obstruction, native Android green mic indicator only while listening). Android 12+ hides all non-system `TYPE_APPLICATION_OVERLAY` windows over `com.android.settings` by OS security policy (`HIDE_NON_SYSTEM_OVERLAY_WINDOWS`). |
+
+*(Regression suite on APK `b5641562…015d`: `JarvisSkydiveOverlayTest` **1/1**, `JarvisInstrumentedTest` **11/11 (`15.873 s`)**, `JarvisAgentAndWebTest` **4/4**, `testDebugUnitTest` incl. `SkydiveTextUtilsTest` & `AgentVerificationTest` **PASS**, `AndroidRuntime:E` empty.)*
+
 ## Real-Device Benchmarks Remaining (Cannot Be Measured on Emulator)
 
-1. Live physical microphone `"Hey Jarvis"` wake-word accuracy in noisy/quiet rooms & Bluetooth SCO headsets.
-2. Snapdragon 7s Gen 3 GPU/NPU backend comparison (`QNN`/`Vulkan` vs CPU `NEON+dotprod`) for `llama.cpp`.
-3. Multi-hour standby & sustained battery drain + HyperOS thermal throttling soak.
-4. Third-party Google/Xiaomi Calculator UI & HyperOS autostart/reboot resilience.
+1. Physical **Redmi Note 14 Pro+ 5G** (not yet connected via ADB): live mic tap-to-listening, real-room `"stop"` & barge-in accuracy, Bluetooth SCO routing, HyperOS overlay/autostart permissions, Snapdragon 7s Gen 3 GPU/NPU probe, battery drain & thermal soak, and real multi-app execution.

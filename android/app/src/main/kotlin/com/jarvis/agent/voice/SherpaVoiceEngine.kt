@@ -7,6 +7,8 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
@@ -463,6 +465,8 @@ class SherpaVoiceEngine(private val context: Context) {
     @SuppressLint("MissingPermission")
     fun startLiveStreamingCapture(
         useWakeWord: Boolean,
+        enableAec: Boolean = true,
+        onCaptureReady: (() -> Unit)? = null,
         onRms: (Float) -> Unit,
         onPartial: (String) -> Unit,
         onFinal: (String) -> Unit,
@@ -506,9 +510,24 @@ class SherpaVoiceEngine(private val context: Context) {
             val stream = rec.createStream()
             val kws = if (useWakeWord) keywordSpotter else null
             val kwsStream = kws?.createStream()
+            var aec: AcousticEchoCanceler? = null
+            var ns: NoiseSuppressor? = null
             var lastPartial = ""
             try {
+                if (enableAec) {
+                    runCatching {
+                        if (AcousticEchoCanceler.isAvailable()) {
+                            aec = AcousticEchoCanceler.create(recorder.audioSessionId)?.apply { enabled = true }
+                        }
+                    }
+                    runCatching {
+                        if (NoiseSuppressor.isAvailable()) {
+                            ns = NoiseSuppressor.create(recorder.audioSessionId)?.apply { enabled = true }
+                        }
+                    }
+                }
                 recorder.startRecording()
+                onCaptureReady?.invoke()
                 while (capturing.get()) {
                     val read = recorder.read(shortBuf, 0, shortBuf.size)
                     if (read <= 0) continue
@@ -550,6 +569,7 @@ class SherpaVoiceEngine(private val context: Context) {
             } catch (e: Exception) {
                 onError("Streaming capture error: ${e.message}")
             } finally {
+                runCatching { aec?.release(); ns?.release() }
                 runCatching { recorder.stop(); recorder.release() }
                 stream.release()
                 kwsStream?.release()
@@ -568,10 +588,11 @@ class SherpaVoiceEngine(private val context: Context) {
         return (System.nanoTime() - t0) / 1_000_000L
     }
 
-    fun stopAll() {
+    fun stopAll(): Long {
         capturing.set(false)
-        cancelSpeechOnly()
+        val ms = cancelSpeechOnly()
         captureThread = null
+        return ms
     }
 
     fun release() {

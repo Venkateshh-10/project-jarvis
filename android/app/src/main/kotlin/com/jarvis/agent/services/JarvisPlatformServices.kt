@@ -1,10 +1,6 @@
 package com.jarvis.agent.services
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.BroadcastReceiver
@@ -13,7 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.os.Build
-import android.os.IBinder
+import android.provider.Settings
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.service.voice.VoiceInteractionService
@@ -23,6 +19,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.RemoteViews
+import androidx.core.content.ContextCompat
 import com.jarvis.agent.JarvisApp
 import com.jarvis.agent.MainActivity
 import com.jarvis.agent.R
@@ -90,6 +87,11 @@ class JarvisQsTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
+        if (Settings.canDrawOverlays(this)) {
+            val svcIntent = Intent(this, FloatingHudService::class.java).setAction(FloatingHudService.ACTION_ACTIVATE)
+            runCatching { ContextCompat.startForegroundService(this, svcIntent) }
+            return
+        }
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -104,57 +106,20 @@ class JarvisQsTileService : TileService() {
     }
 }
 
-/** Foreground HUD Service exposing persistent notification controls & Emergency Stop. */
-class FloatingHudService : Service() {
-    override fun onCreate() {
-        super.onCreate()
-        val nm = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel(CHANNEL_ID, "Jarvis Active HUD", NotificationManager.IMPORTANCE_LOW)
-        nm.createNotificationChannel(channel)
-        startForeground(NOTIF_ID, buildNotification("Ready — offline-first mode"))
-    }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            (application as? JarvisApp)?.engine?.triggerEmergencyStop("hud_notification")
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.notify(NOTIF_ID, buildNotification("EMERGENCY STOP ACTIVE"))
-        }
-        return START_NOT_STICKY
-    }
-
-    override fun onBind(intent: Intent?): IBinder? = null
-
-    private fun buildNotification(status: String): Notification {
-        val openPi = PendingIntent.getActivity(
-            this, 1, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
-        val stopPi = PendingIntent.getService(
-            this, 2, Intent(this, FloatingHudService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
-        )
-        return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Project Jarvis")
-            .setContentText(status)
-            .setSmallIcon(R.drawable.ic_jarvis_launcher)
-            .setContentIntent(openPi)
-            .addAction(Notification.Action.Builder(null, "EMERGENCY STOP", stopPi).build())
-            .setOngoing(true)
-            .build()
-    }
-
-    companion object {
-        const val CHANNEL_ID = "jarvis_hud_channel"
-        const val NOTIF_ID = 7001
-        const val ACTION_STOP = "com.jarvis.agent.ACTION_EMERGENCY_STOP"
-    }
-}
-
-/** Home-screen widget with quick launch and out-of-band STOP button. */
+/** Home-screen widget with one-tap Skydive orb launch and out-of-band STOP button. */
 class JarvisWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
-        val openPi = PendingIntent.getActivity(
-            context, 10, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
-        )
+        val openPi = if (Settings.canDrawOverlays(context)) {
+            PendingIntent.getForegroundService(
+                context, 10,
+                Intent(context, FloatingHudService::class.java).setAction(FloatingHudService.ACTION_ACTIVATE),
+                PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            PendingIntent.getActivity(
+                context, 10, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+        }
         val stopPi = PendingIntent.getService(
             context, 11, Intent(context, FloatingHudService::class.java).setAction(FloatingHudService.ACTION_STOP), PendingIntent.FLAG_IMMUTABLE
         )

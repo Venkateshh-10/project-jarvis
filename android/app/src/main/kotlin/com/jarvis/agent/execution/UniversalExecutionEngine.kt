@@ -84,7 +84,9 @@ class UniversalExecutionEngine(
         _isStopped.value = true
         _isThinking.value = false
         _pendingConfirmation.value = null
-        NativeLlamaEngine.cancelGeneration()
+        if (NativeLlamaEngine.isModelLoaded()) {
+            NativeLlamaEngine.cancelGeneration()
+        }
         val (epoch, state) = RustBridge.triggerEmergencyStop()
         logEvent("WARN", "STOP", "EMERGENCY STOP from $source (epoch=$epoch, state=$state)")
         return state
