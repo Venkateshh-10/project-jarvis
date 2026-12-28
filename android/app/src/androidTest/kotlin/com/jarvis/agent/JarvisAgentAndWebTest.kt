@@ -3,14 +3,19 @@ package com.jarvis.agent
 import android.content.Intent
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.jarvis.agent.execution.AppResolver
 import com.jarvis.agent.intelligence.NativeLlamaEngine
 import com.jarvis.agent.services.JarvisVoiceService
 import com.jarvis.agent.voice.SherpaVoiceEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,7 +126,158 @@ class JarvisAgentAndWebTest {
                 "Multi-step goal must verify BOTH battery and connectivity. Got: actTools=$actTools msg='${multiReceipt.message}'",
                 actTools.any { it.contains("device.battery_status") } && actTools.any { it.contains("device.connectivity") }
             )
+
+            // Unseen varied multi-step goal #1: sensors + device health
+            val unseen2 = app.engine.executeSmart("Check sensors and device health, then summarize both.")
+            val unseen2Acts = app.engine.agentSteps.value.filter { it.phase == "ACT" }.map { it.detail }
+            println("AGENT_UNSEEN_2STEP: status=${unseen2.status} verified=${unseen2.verified} ms=${unseen2.totalMs} acts=$unseen2Acts msg='${unseen2.message.take(200).replace("\n", " ")}'")
+            assertEquals("Unseen 2-step goal failed: ${unseen2.message}", "OK", unseen2.status)
+            assertTrue("Unseen 2-step must verify both sensors and health: $unseen2Acts",
+                unseen2Acts.any { it.contains("sensors.snapshot") } && unseen2Acts.any { it.contains("device.health_probe") })
+
+            // Unseen varied multi-step goal #2: 3-part battery + connectivity + sensors
+            val unseen3 = app.engine.executeSmart("Check battery status, connectivity, and sensors.")
+            val unseen3Acts = app.engine.agentSteps.value.filter { it.phase == "ACT" }.map { it.detail }
+            println("AGENT_UNSEEN_3STEP: status=${unseen3.status} verified=${unseen3.verified} ms=${unseen3.totalMs} acts=$unseen3Acts msg='${unseen3.message.take(200).replace("\n", " ")}'")
+            assertEquals("Unseen 3-step goal failed: ${unseen3.message}", "OK", unseen3.status)
+            assertTrue("Unseen 3-step must verify all 3 tools: $unseen3Acts",
+                unseen3Acts.any { it.contains("device.battery_status") } &&
+                    unseen3Acts.any { it.contains("device.connectivity") } &&
+                    unseen3Acts.any { it.contains("sensors.snapshot") })
         } finally {
+            NativeLlamaEngine.unloadModel()
+        }
+    }
+
+    @Test
+    fun dynamicAppResolverWorksWithoutHardcodedPackages() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val installed = AppResolver.listLaunchable(ctx)
+        println("APP_RESOLVER_INSTALLED: count=${installed.size} sample=${installed.take(10)}")
+        assertTrue("Expected launchable apps discovered", installed.isNotEmpty())
+
+        // Files resolves dynamically (DocumentsUI fallback on AOSP API 35, not hardcoded nbu.files).
+        val files = AppResolver.resolve(ctx, null, "files")
+        println("APP_RESOLVER_FILES: $files")
+        assertNotNull("Expected Files/DocumentsUI to resolve dynamically", files)
+        assertTrue("Expected documentsui/filemanager fallback, got ${files!!.packageName}",
+            files.packageName.contains("documentsui", ignoreCase = true) ||
+                files.packageName.contains("file", ignoreCase = true))
+
+        // Settings resolves dynamically with no hardcoded package passed in.
+        val settings = AppResolver.resolve(ctx, null, "settings")
+        println("APP_RESOLVER_SETTINGS: $settings")
+        assertNotNull(settings)
+        assertEquals("com.android.settings", settings!!.packageName)
+
+        // Typo fuzzy match ("calender") resolves dynamically if Calendar is installed.
+        val hasCalendar = installed.any { it.first.contains("calendar", true) || it.second.contains("calendar", true) }
+        if (hasCalendar) {
+            val cal = AppResolver.resolve(ctx, null, "calender")
+            println("APP_RESOLVER_FUZZY_CAL: $cal")
+            assertNotNull("Fuzzy 'calender' should resolve installed Calendar", cal)
+        }
+
+        // Dynamic lookup by arbitrary installed app label (e.g. own app or first non-system/system label).
+        val sampleLabel = installed.first().first
+        val sampleResolved = AppResolver.resolve(ctx, null, sampleLabel)
+        println("APP_RESOLVER_ARBITRARY: label='$sampleLabel' -> $sampleResolved")
+        assertNotNull("Arbitrary installed app label '$sampleLabel' must resolve", sampleResolved)
+        assertEquals(installed.first().second, sampleResolved!!.packageName)
+
+        // Nonexistent app must honestly return null.
+        assertNull("Nonexistent app must return null", AppResolver.resolve(ctx, null, "nonexistent_xyz_app_999"))
+    }
+
+    @Test
+    fun benchmarkQwen05BVs15BHeadToHead() = runBlocking {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val am = ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        fun availRamMb(): Long {
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            return mi.availMem / (1024L * 1024L)
+        }
+        fun rssMb(): Long = runCatching {
+            val txt = java.io.File("/proc/self/status").readText()
+            val kb = Regex("VmRSS:\\s+(\\d+)").find(txt)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+            kb / 1024L
+        }.getOrDefault(0L)
+
+        val goals = listOf(
+            "advice" to "Give me two practical tips to save phone battery life.",
+            "single_tool" to "Could you tell me how much charge my device has right now?",
+            "two_step" to "Check both my phone battery status and my connectivity status, then summarize both.",
+            "unseen_2step" to "Check sensors and device health, then summarize both.",
+            "unseen_3step" to "Check battery status, connectivity, and sensors."
+        )
+
+        val prevTiering = app.agentLoop.autoTierMultiStepModel
+        app.agentLoop.autoTierMultiStepModel = false
+        try {
+            for (modelId in listOf("qwen2.5-0.5b-q4", "qwen2.5-1.5b-q4")) {
+                val spec = app.modelManager.catalog().firstOrNull { it.id == modelId } ?: continue
+                val file = app.modelManager.localFileFor(spec)
+                if (!file.exists()) {
+                    println("MODEL_BENCH [$modelId]: SKIPPED (file missing at ${file.absolutePath})")
+                    continue
+                }
+                val rssBefore = rssMb()
+                val availBefore = availRamMb()
+                val tLoad = System.currentTimeMillis()
+                val loaded = NativeLlamaEngine.loadModel(file.absolutePath, nCtx = 1024, nThreads = 4)
+                val loadMs = System.currentTimeMillis() - tLoad
+                assertTrue("Failed to load $modelId", loaded)
+                val rssLoaded = rssMb()
+                val availLoaded = availRamMb()
+
+                // Raw throughput probe
+                val rawGen = NativeLlamaEngine.generate(
+                    "<|im_start|>user\nExplain in two short sentences why local AI improves privacy.<|im_end|>\n<|im_start|>assistant\n",
+                    maxTokens = 64, temperature = 0.0f
+                )
+
+                // Mid-prefill abort latency probe
+                val cancelJob = async(Dispatchers.IO) {
+                    NativeLlamaEngine.generate(
+                        "<|im_start|>user\nWrite a detailed 500-word essay about Android operating systems.<|im_end|>\n<|im_start|>assistant\n",
+                        maxTokens = 160, temperature = 0.0f
+                    )
+                }
+                delay(120)
+                val tAbort = System.nanoTime()
+                NativeLlamaEngine.cancelGeneration()
+                val aborted = cancelJob.await()
+                val abortMs = (System.nanoTime() - tAbort) / 1_000_000L
+
+                println(
+                    "MODEL_BENCH_PERF [$modelId]: loadMs=$loadMs ttftMs=${rawGen.ttftMs} tps=${"%.2f".format(rawGen.tokensPerSec)} " +
+                        "tok=${rawGen.tokens} rssBefore=${rssBefore}MB rssLoaded=${rssLoaded}MB rssDelta=${rssLoaded - rssBefore}MB " +
+                        "availBefore=${availBefore}MB availLoaded=${availLoaded}MB abortMs=$abortMs aborted=${aborted.cancelled}"
+                )
+
+                var passed = 0
+                for ((label, goal) in goals) {
+                    val receipt = app.engine.executeSmart(goal)
+                    val acts = app.engine.agentSteps.value.filter { it.phase == "ACT" }.map { it.detail.substringBefore(" ->") }
+                    val schemaRej = app.engine.agentSteps.value.count { it.phase == "AUTHORIZE" && it.detail.contains("Schema rejected") }
+                    val premRej = app.engine.agentSteps.value.count { it.phase == "RECOVER" && it.detail.contains("Rejected premature") }
+                    val ok = receipt.status == "OK" && when (label) {
+                        "two_step" -> acts.contains("device.battery_status") && acts.contains("device.connectivity")
+                        "unseen_2step" -> acts.contains("sensors.snapshot") && acts.contains("device.health_probe")
+                        "unseen_3step" -> acts.contains("device.battery_status") && acts.contains("device.connectivity") && acts.contains("sensors.snapshot")
+                        else -> receipt.message.isNotBlank()
+                    }
+                    if (ok) passed++
+                    println("MODEL_BENCH_TASK [$modelId][$label]: pass=$ok status=${receipt.status} verified=${receipt.verified} ms=${receipt.totalMs} acts=$acts schemaRej=$schemaRej premRej=$premRej")
+                }
+                NativeLlamaEngine.unloadModel()
+                delay(150)
+                val rssAfter = rssMb()
+                println("MODEL_BENCH_SUMMARY [$modelId]: passed=$passed/${goals.size} rssAfterUnload=${rssAfter}MB")
+            }
+        } finally {
+            app.agentLoop.autoTierMultiStepModel = prevTiering
             NativeLlamaEngine.unloadModel()
         }
     }

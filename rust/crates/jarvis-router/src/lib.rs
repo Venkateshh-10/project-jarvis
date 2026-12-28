@@ -25,39 +25,9 @@ pub enum RouteResult {
     },
 }
 
-/// Built-in English, Tamil, and Tanglish app aliases for fast offline resolution.
-fn default_app_aliases() -> BTreeMap<&'static str, &'static str> {
-    let mut m = BTreeMap::new();
-    m.insert("calculator", "com.google.android.calculator");
-    m.insert("calc", "com.google.android.calculator");
-    m.insert("ganakku", "com.google.android.calculator");
-    m.insert("calendar", "com.google.android.calendar");
-    m.insert("cal", "com.google.android.calendar");
-    m.insert("clock", "com.google.android.deskclock");
-    m.insert("timer", "com.google.android.deskclock");
-    m.insert("alarm", "com.google.android.deskclock");
-    m.insert("settings", "com.android.settings");
-    m.insert("setting", "com.android.settings");
-    m.insert("camera", "com.android.camera");
-    m.insert("cam", "com.android.camera");
-    m.insert("browser", "com.android.chrome");
-    m.insert("chrome", "com.android.chrome");
-    m.insert("messages", "com.google.android.apps.messaging");
-    m.insert("sms", "com.google.android.apps.messaging");
-    m.insert("phone", "com.android.dialer");
-    m.insert("dialer", "com.android.dialer");
-    m.insert("contacts", "com.google.android.contacts");
-    m.insert("files", "com.google.android.apps.nbu.files");
-    m.insert("notes", "com.google.android.keep");
-    m.insert("whatsapp", "com.whatsapp");
-    m.insert("youtube", "com.google.android.youtube");
-    m.insert("maps", "com.google.android.apps.maps");
-    m.insert("gmail", "com.google.android.gm");
-    m.insert("spotify", "com.spotify.music");
-    m
-}
-
 /// Fast deterministic Level 0 command router. Zero LLM calls.
+/// App package resolution is intentionally delegated to Android's dynamic `AppResolver`
+/// (except owner-configured `custom_aliases`) so JARVIS works across any installed apps and OEMs.
 pub struct DeterministicRouter {
     custom_aliases: BTreeMap<String, String>,
     cached_workflows: BTreeMap<String, String>,
@@ -139,7 +109,7 @@ impl DeterministicRouter {
             return self.matched(
                 action_id,
                 "calculator.compute",
-                Some("com.google.android.calculator".into()),
+                None,
                 args,
                 RiskTier::LocalReversible,
                 trust_level,
@@ -160,7 +130,7 @@ impl DeterministicRouter {
                 return self.matched(
                     action_id,
                     "clock.set_timer",
-                    Some("com.google.android.deskclock".into()),
+                    None,
                     args,
                     RiskTier::LocalReversible,
                     trust_level,
@@ -183,7 +153,7 @@ impl DeterministicRouter {
                 return self.matched(
                     action_id,
                     "clock.set_alarm",
-                    Some("com.google.android.deskclock".into()),
+                    None,
                     args,
                     RiskTier::LocalReversible,
                     trust_level,
@@ -201,7 +171,11 @@ impl DeterministicRouter {
             || lower.starts_with("why ")
             || lower.starts_with("analyze ")
             || lower.starts_with("summarize ");
-        let is_concise = lower.split_whitespace().count() <= 7 && !is_analytical;
+        let is_compound = lower.contains(" and ")
+            || lower.contains(" then ")
+            || lower.contains(',')
+            || lower.contains(';');
+        let is_concise = lower.split_whitespace().count() <= 7 && !is_analytical && !is_compound;
 
         // 5. Device status / battery / storage / thermal queries.
         if is_concise && (lower.contains("battery") || lower.contains("charge") || lower.contains("charging")) {
@@ -246,7 +220,7 @@ impl DeterministicRouter {
             return self.matched(
                 action_id,
                 "calendar.list_events",
-                Some("com.google.android.calendar".into()),
+                None,
                 args,
                 RiskTier::ReadOnly,
                 trust_level,
@@ -320,25 +294,48 @@ impl DeterministicRouter {
             }
         }
 
-        // 9. App launch with alias & fuzzy matching (English + Tanglish "open X" / "X open pannu" / "X thiru").
-        if let Some(app_name) = extract_app_launch_target(&lower) {
-            if let Some(pkg) = self.resolve_app(&app_name) {
-                let mut args = BTreeMap::new();
-                args.insert("app_name".into(), serde_json::json!(app_name));
-                args.insert("package".into(), serde_json::json!(pkg));
-                return self.matched(
-                    action_id,
-                    "app.launch",
-                    Some(pkg),
-                    args,
-                    RiskTier::LocalReversible,
-                    trust_level,
-                    ExecutionStrategy::IntentOrDeepLink,
-                    true,
-                    "app.launch",
-                    "app_launch_alias_or_fuzzy",
-                    start,
-                );
+        // 9. Dynamic app launch (English + Tanglish "open X" / "launch X" / "X open pannu" / "X thiru").
+        // Only matches concise single-app requests (never compound goals or prose sentences),
+        // passing `app_name` with `target_package = None` so Android's `AppResolver` resolves ANY
+        // installed app dynamically (including DocumentsUI fallback for Files).
+        if !lower.contains(" and ")
+            && !lower.contains(" then ")
+            && !lower.contains(',')
+            && !lower.contains(';')
+            && !lower.contains("http://")
+            && !lower.contains("https://")
+        {
+            if let Some(app_name) = extract_app_launch_target(&lower) {
+                let words: Vec<&str> = app_name.split_whitespace().collect();
+                let is_prose_or_generic = words.is_empty()
+                    || words.len() > 4
+                    || matches!(words[0], "it" | "this" | "that" | "a" | "an" | "my" | "the" | "some" | "new" | "url" | "link" | "website" | "page");
+                if !is_prose_or_generic {
+                    let pkg = self.resolve_app(&app_name);
+                    let mut args = BTreeMap::new();
+                    args.insert("app_name".into(), serde_json::json!(app_name));
+                    if let Some(ref p) = pkg {
+                        args.insert("package".into(), serde_json::json!(p));
+                    }
+                    let rule = if pkg.is_some() {
+                        "app_launch_custom_alias"
+                    } else {
+                        "app_launch_dynamic"
+                    };
+                    return self.matched(
+                        action_id,
+                        "app.launch",
+                        pkg,
+                        args,
+                        RiskTier::LocalReversible,
+                        trust_level,
+                        ExecutionStrategy::IntentOrDeepLink,
+                        true,
+                        "app.launch",
+                        rule,
+                        start,
+                    );
+                }
             }
         }
 
@@ -349,7 +346,7 @@ impl DeterministicRouter {
             return self.matched(
                 action_id,
                 "comm.send_message",
-                Some("com.google.android.apps.messaging".into()),
+                None,
                 args,
                 RiskTier::ExternalConsequential,
                 trust_level,
@@ -495,7 +492,7 @@ impl DeterministicRouter {
             let mut args = BTreeMap::new();
             args.insert("target".into(), serde_json::json!(target.trim()));
             return self.matched(
-                action_id, "comm.dial", Some("com.android.dialer".into()), args,
+                action_id, "comm.dial", None, args,
                 RiskTier::LocalReversible, trust_level, ExecutionStrategy::IntentOrDeepLink, true,
                 "comm.dial", "dial_grammar", start,
             );
@@ -669,17 +666,13 @@ impl DeterministicRouter {
         if let Some(target) = self.custom_aliases.get(&q) {
             return Some(target.clone());
         }
-        let defaults = default_app_aliases();
-        if let Some(pkg) = defaults.get(q.as_str()) {
-            return Some((*pkg).to_string());
-        }
-        // Fuzzy match (edit distance <= 2 for words >= 4 chars).
+        // Fuzzy match owner-configured custom aliases only; installed apps are resolved dynamically in Kotlin AppResolver.
         if q.len() >= 4 {
             let mut best: Option<(&str, usize)> = None;
-            for (&alias, &pkg) in &defaults {
+            for (alias, pkg) in &self.custom_aliases {
                 let d = levenshtein(&q, alias);
                 if d <= 2 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
-                    best = Some((pkg, d));
+                    best = Some((pkg.as_str(), d));
                 }
             }
             if let Some((pkg, _)) = best {
@@ -959,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn routes_alarm_and_fuzzy_app_launch() {
+    fn routes_alarm_and_dynamic_app_launch() {
         let router = DeterministicRouter::new();
         assert!(matches!(
             router.route("set alarm for 7:30 pm", TrustLevel::OwnerDirect, "a5"),
@@ -967,7 +960,34 @@ mod tests {
         ));
         assert!(matches!(
             router.route("open calender", TrustLevel::OwnerDirect, "a6"),
-            RouteResult::Matched { proposal, .. } if proposal.target_package.as_deref() == Some("com.google.android.calendar")
+            RouteResult::Matched { proposal, matched_rule, .. }
+                if proposal.tool_id == "app.launch"
+                    && proposal.target_package.is_none()
+                    && proposal.args["app_name"] == "calender"
+                    && matched_rule == "app_launch_dynamic"
+        ));
+        assert!(matches!(
+            router.route("open files", TrustLevel::OwnerDirect, "a6b"),
+            RouteResult::Matched { proposal, .. }
+                if proposal.tool_id == "app.launch"
+                    && proposal.target_package.is_none()
+                    && proposal.args["app_name"] == "files"
+        ));
+        assert!(matches!(
+            router.route("open obsidian", TrustLevel::OwnerDirect, "a6c"),
+            RouteResult::Matched { proposal, .. }
+                if proposal.tool_id == "app.launch"
+                    && proposal.target_package.is_none()
+                    && proposal.args["app_name"] == "obsidian"
+        ));
+        // Compound or prose phrases must NOT be swallowed as app.launch.
+        assert!(matches!(
+            router.route("open settings and check battery", TrustLevel::OwnerDirect, "a6d"),
+            RouteResult::Escalate { .. }
+        ));
+        assert!(matches!(
+            router.route("open a new tab in my browser", TrustLevel::OwnerDirect, "a6e"),
+            RouteResult::Escalate { .. }
         ));
     }
 

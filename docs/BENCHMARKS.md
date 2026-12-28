@@ -6,8 +6,8 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 | Artifact | Size | Details | SHA-256 |
 | --- | --- | --- | --- |
-| `app-debug.apk` | 133 MB | Rust L0/Policy + `llama.cpp` (`AgentLoop` w/ premature-exit fix & duplicate-probe guard) + Sherpa-ONNX 2.0.4 + concurrent `WebIntelligence` + `LocalMcpServer` (`agent/execute`) | `4f74abf2703f44e5e4a985c4124be37b32bb712e0554ea3d650b7dfa57811eae` |
-| `libjarvis_core.so` | 724 KB | Rust `aarch64-linux-android`, API 28, LTO, `0x4000` (16 KB) aligned | `20807e56896763e0559bbf162611d53770d760d607db45b3d09f7cd0b3f992f6` |
+| `app-debug.apk` | 133 MB | Rust L0/Policy (dynamic app launch, compound escalation) + `AppResolver` + `ToolSchemaRegistry` + `SubgoalTracker` + balanced JSON parser + `Qwen2.5-0.5B` default (`1.5B` cataloged & verified) + Sherpa-ONNX 2.0.4 + concurrent `WebIntelligence` + `LocalMcpServer` (`agent/execute`) | `95a5f2106846a6f0711aedc99ad059de6fb10e228d5773abe0ff818860435a59` |
+| `libjarvis_core.so` | 720 KB | Rust `aarch64-linux-android`, API 28, LTO, `0x4000` (16 KB) aligned | `4f4f1907d138f7c6970c89d65e49e93c9475dcaa4b595c3636854de4d4c00893` |
 | `libjarvis_llama.so` | 7.0 MB | `ggml-org/llama.cpp` `b13742` + `ggml_abort_callback`, `0x4000` (16 KB) aligned | `a784cd99504e08c3cd0827c3624508352d4aa287f26d551727fcfaaddfcda5fb` |
 
 ## Mandatory Acceptance Targets — Pass/Fail Summary
@@ -86,26 +86,64 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 *(Regression suite: `JarvisInstrumentedTest` **11/11 PASS** in `23.965 s` with Wi-Fi + mobile data disabled; `testDebugUnitTest` PASS; `AndroidRuntime:E` empty.)*
 
+## Head-to-Head On-Device Model Benchmark: `Qwen2.5-0.5B` vs `Qwen2.5-1.5B` (`Q4_K_M`, 4 Threads, `nCtx=1024`)
+
+Both models ran on the **exact same** `jarvis-api35` emulator with `ToolSchemaRegistry`, `SubgoalTracker`, and balanced JSON extraction enabled (`autoTierMultiStepModel = false` for apples-to-apples comparison):
+
+| Metric | `Qwen2.5-0.5B-Instruct Q4_K_M` | `Qwen2.5-1.5B-Instruct Q4_K_M` |
+| --- | ---: | ---: |
+| Weight size (Apache-2.0) | 469 MB | 1,065 MB |
+| Load time | **424 ms** | 851 ms |
+| TTFT (raw probe) | **467 ms** *(155 ms run 1)* | 487 ms |
+| Generation speed | **30.26 tok/s** *(58.67 tok/s run 1)* | 23.54 tok/s |
+| RSS delta (`before → loaded`) | **+532 MB** (`234 → 766 MB`) | +1,102 MB (`339 → 1,441 MB`) |
+| RSS after `unloadModel()` | 339 MB | 335 MB |
+| Mid-prefill abort (`ggml_abort_callback`) | **1 ms** (`cancelled=true`) | 2 ms (`cancelled=true`) |
+| Task: `advice` (2 battery tips) | **PASS (`2,396 ms`)** | PASS (`4,596 ms`) |
+| Task: `single_tool` (device charge) | **PASS (`4,744 ms`)** | PASS (`9,746 ms`) |
+| Task: `two_step` (`battery + connectivity`) | **PASS (`7,790 ms`, `premRej=1`)** | PASS (`26,867 ms`, `premRej=2`) |
+| Task: `unseen_2step` (`sensors + health`) | **PASS (`11,825 ms`, `premRej=1`)** | PASS (`30,366 ms`, `premRej=2`) |
+| Task: `unseen_3step` (`batt + conn + sensors`) | **PASS (`14,360 ms`, `premRej=2`)** | PASS (`43,989 ms`, `premRej=3`) |
+| **Total 5-task suite** | **5/5 (100%) in `41,115 ms`** | **5/5 (100%) in `115,564 ms`** |
+
+**Decision (measured):** Retain **`Qwen2.5-0.5B-Instruct Q4_K_M`** as the default (`autoTierMultiStepModel = false`) — identical **5/5 (100%)** verified task success under `SubgoalTracker` + `ToolSchemaRegistry`, **2.8× faster**, and **2.1× less RAM**. `Qwen2.5-1.5B-Instruct Q4_K_M` (`sha256: 6a1a2eb6…407e`) remains cataloged and selectable in Memory & AI. No 3B–4B model was needed since both quantized models achieved 5/5.
+
+*(Observed minor quirk: on `unseen_2step` production run, `0.5B` emitted a malformed JSON object as its final text after both tools had already executed and verified; `SubgoalTracker` correctly confirmed both subgoals were `VERIFIED` and returned `OK verified=true`.)*
+
 ## Honest Agent-Driven Benchmarks (ZERO Scripted ADB Execution / ZERO ADB Fallback)
 
-Both runners send **natural-language requests directly to `LocalMcpServer` (`agent/execute` → `UniversalExecutionEngine.executeSmart`)**. ADB is used **strictly** to independently verify device outcomes. Earlier scripted-ADB `10/10` runs were invalid as agent benchmarks and are replaced below:
+Both runners send **natural-language requests directly to `LocalMcpServer` (`agent/execute` → `UniversalExecutionEngine.executeSmart`)**. ADB is used **strictly** to independently verify device outcomes.
+
+### Before (`f56db8d`) vs After Comparison
+
+| Benchmark | At `f56db8d` | Current Verified Run | Delta |
+| --- | ---: | ---: | --- |
+| **AndroidWorld compatible subset** | `8/10 (80.0%)`, `40,650 ms` | **`10/10 (100.0%)`, `21,882 ms`** | **+2 tasks, 1.86× faster** |
+| **Custom multi-app benchmark** | `8/10 (80.0%)`, `21,435 ms` | **`10/10 (100.0%)`, `25,388 ms`** | **+2 tasks** |
+| **`JarvisAgentAndWebTest`** | `2/3` (`multi-step` FAIL) | **`5/5 (100%)` (incl. `0.5B` vs `1.5B`, unseen 2/3-step, `AppResolver`)** | **100% PASS** |
+| **`JarvisInstrumentedTest`** | `11/11` | **`11/11` (`21.532 s`)** | **PASS** |
+| **`JarvisPerfBenchmarkTest`** | `5/5` | **`5/5` (`94.836 s`, `route p95=4µs`, `first action p95=19ms`, `stop=53ms`, `calc p50=2,579ms`)** | **PASS** |
+| **`cargo test --workspace`** | `22/22` | **`22/22` (incl. compound-escalation & dynamic app launch tests)** | **PASS** |
+| **`testDebugUnitTest`** | PASS | **PASS (incl. `AgentVerificationTest` schema & subgoal tests)** | **PASS** |
 
 ### Custom Multi-App Benchmark (`benchmarks/custom_multiapp/latest_results.json`)
-- **Result (`emulator-5554`, API 35, `Qwen2.5-0.5B-Instruct Q4_K_M` loaded):** **`8/10 (80.0%)`**, **`21,435 ms` total**
-  - **PASS (8):** `browse_https`, `comm_sms_draft_gate` (`AWAITING_CONFIRMATION`), `prod_timer_3min`, `prod_alarm_0730`, `nav_settings`, `nav_contacts`, `web_weather_cited` (`web-cache`), `device_sensors`
-  - **FAIL (2):**
-    1. `files_documentsui` (`status=FAILED`) — L0 router mapped `"files"` to `com.google.android.apps.nbu.files` (absent on AOSP API 35; only `com.google.android.documentsui` is installed).
-    2. `multistep_battery_and_conn` (`status=FAILED`) — `Qwen2.5-0.5B` exhausted `5` cycles (`Incomplete after 5 steps`, tried `mcp.call` instead of chaining `device.battery_status` + `device.connectivity`).
+- **Result (`emulator-5554`, API 35, `Qwen2.5-0.5B-Instruct Q4_K_M` loaded via UI):** **`10/10 (100.0%)`**, **`25,388 ms` total**
+  - `browse_https` (`1,051 ms`, `rust-native-l0`), `comm_sms_draft_gate` (`926 ms`, `AWAITING_CONFIRMATION`), `prod_timer_3min` (`966 ms`), `prod_alarm_0730` (`1,303 ms`), `nav_settings` (`1,079 ms`), `nav_contacts` (`1,040 ms`), **`files_documentsui` (`1,089 ms`, dynamic `AppResolver` → `com.google.android.documentsui`)**, `web_weather_cited` (`966 ms`, `web-cache`), `device_sensors` (`1,289 ms`), **`multistep_battery_and_conn` (`15,679 ms`, `llama.cpp-local`)**.
 
 ### AndroidWorld Compatible Subset (`benchmarks/android_world/latest_results.json`)
 - **Environment:** `emulator-5554` (Android 15, API 35, `arm64-v8a`); upstream 116-task/20-app suite requires Android 13 API 33 `AndroidWorldAvd` + gRPC + 20 benchmark APKs.
-- **Result (`Qwen2.5-0.5B-Instruct Q4_K_M` loaded):** **`8/10 (80.0%)`**, **`40,650 ms` total**
-  - **PASS (8, all `rust-native-l0`, `818–999 ms`):** `SystemSettingsOpen`, `SystemWifiStatus`, `SystemBatteryRead`, `ClockTimer3Min`, `ClockAlarm0730`, `BrowserOpenHttps`, `CalculatorCompute250x48`, `ContactsAppOpen`.
-  - **FAIL (2, `llama.cpp-local`):**
-    1. `FilesAppOpen` (`20,295 ms`, `19` trace steps, `status=FAILED`) — could not resolve `com.google.android.documentsui` via `Qwen2.5-0.5B`.
-    2. `MultiStepBatteryAndConnectivity` (`13,186 ms`, `25` trace steps, `status=FAILED`) — `Qwen2.5-0.5B` could not reliably chain both `device.battery_status` and `device.connectivity`.
-- **Known test failure (reported honestly):** `JarvisAgentAndWebTest.offlineCacheFallbackAndLocalLlmAgentLoopWork` **FAILED** on the new multi-step assertion (0.5B model did not chain both tools; `AgentLoop` itself DID continue past 1 tool call into Cycles 2–5 instead of exiting prematurely!).
+- **Result (`Qwen2.5-0.5B-Instruct Q4_K_M` loaded via UI):** **`10/10 (100.0%)`**, **`21,882 ms` total**
+  - `SystemSettingsOpen` (`1,047 ms`), `SystemWifiStatus` (`860 ms`), `SystemBatteryRead` (`860 ms`), `ClockTimer3Min` (`946 ms`), `ClockAlarm0730` (`1,070 ms`), `BrowserOpenHttps` (`1,075 ms`), `CalculatorCompute250x48` (`922 ms`), `ContactsAppOpen` (`970 ms`), **`FilesAppOpen` (`1,315 ms`, dynamic `AppResolver` → `com.google.android.documentsui`)**, **`MultiStepBatteryAndConnectivity` (`12,817 ms`, `llama.cpp-local`, `steps=15`)**.
 - **No superiority claim** over M3A, Skydive, or other leaderboard agents is made.
+
+### Latest Full Regression Measurements (`JarvisPerfBenchmarkTest`, Final APK `95a5f210…5a59`)
+- `BENCH_ROUTING_1000`: `rust_p50=1 µs`, `rust_p95=4 µs`, `rust_p99=6 µs` (`kotlin_p95=514 µs`)
+- `BENCH_FIRST_ACTION_WARM_25`: `route_p50=8 µs`, `route_p95=14 µs`, `total_p50=8 ms`, `total_p95=19 ms`, `total_p99=23 ms`
+- `BENCH_SPOKEN_ACK`: `cached=6`, `ttfa_p50/p95/p99=0 ms`
+- `BENCH_EMERGENCY_STOP`: `53 ms` total (`silenceCallMs=0 ms`, `CANCELLATION_CONFIRMED`, `blockedStatus=STOPPED`), `BENCH_LLAMA_ABORT=28 ms` *(under back-to-back test load; `1 ms` idle)*
+- `BENCH_CALC_UI_FAST_5`: `p50=2,579 ms`, `p95=2,637 ms`, `p99=2,637 ms` (`CALC_UI_E2E=12000`)
+- `KWS_SWEEP`: `5/6` TP, `0/5` FP on `▁HE Y ▁JA R VI S :2.0 #0.10` (`KWS_HEY_JARVIS_POS=23 ms`, `KWS_REAL_HUMAN_POS=60 ms`)
+- `AndroidRuntime:E`: empty (0 crashes)
 
 ## Real-Device Benchmarks Remaining (Cannot Be Measured on Emulator)
 

@@ -3,10 +3,10 @@
   "execution_mode": "natural_language_via_jarvis_agent_execute_no_adb_fallback",
   "device": "emulator-5554",
   "total_tasks": 10,
-  "passed_tasks": 8,
-  "failed_tasks": 2,
-  "success_rate": 0.8,
-  "total_latency_ms": 21435,
+  "passed_tasks": 10,
+  "failed_tasks": 0,
+  "success_rate": 1.0,
+  "total_latency_ms": 25388,
   "results": [
     {
       "id": "browse_https",
@@ -16,7 +16,7 @@
       "agent_status": "OK",
       "engine_source": "rust-native-l0",
       "step_count": 0,
-      "latency_ms": 902,
+      "latency_ms": 1051,
       "message": "Opened https://example.com",
       "failure_reason": ""
     },
@@ -28,7 +28,7 @@
       "agent_status": "AWAITING_CONFIRMATION",
       "engine_source": "rust-native-l0",
       "step_count": 0,
-      "latency_ms": 833,
+      "latency_ms": 926,
       "message": "Confirmation required: external action 'comm.send_message' requires owner review before dispatch",
       "failure_reason": ""
     },
@@ -40,7 +40,7 @@
       "agent_status": "OK",
       "engine_source": "rust-native-l0",
       "step_count": 0,
-      "latency_ms": 907,
+      "latency_ms": 966,
       "message": "Timer intent dispatched (180s, 'Jarvis Timer')",
       "failure_reason": ""
     },
@@ -52,7 +52,7 @@
       "agent_status": "OK",
       "engine_source": "rust-native-l0",
       "step_count": 0,
-      "latency_ms": 934,
+      "latency_ms": 1303,
       "message": "Alarm intent dispatched (07:30, 'Jarvis Alarm')",
       "failure_reason": ""
     },
@@ -64,8 +64,8 @@
       "agent_status": "OK",
       "engine_source": "rust-native-l0",
       "step_count": 0,
-      "latency_ms": 882,
-      "message": "Launched com.android.settings",
+      "latency_ms": 1079,
+      "message": "Launched Settings (com.android.settings) via label_exact",
       "failure_reason": ""
     },
     {
@@ -76,21 +76,21 @@
       "agent_status": "OK",
       "engine_source": "rust-native-l0",
       "step_count": 0,
-      "latency_ms": 872,
-      "message": "Launched com.google.android.contacts",
+      "latency_ms": 1040,
+      "message": "Launched Contacts (com.google.android.contacts) via label_exact",
       "failure_reason": ""
     },
     {
       "id": "files_documentsui",
       "category": "files",
       "goal": "Open Files",
-      "passed": false,
-      "agent_status": "FAILED",
+      "passed": true,
+      "agent_status": "OK",
       "engine_source": "rust-native-l0",
       "step_count": 0,
-      "latency_ms": 888,
-      "message": "App 'com.google.android.apps.nbu.files' not installed or not launchable",
-      "failure_reason": "status=FAILED, independent_verified=False, msg=App 'com.google.android.apps.nbu.files' not installed or not launchable"
+      "latency_ms": 1089,
+      "message": "Launched Files (com.google.android.documentsui) via label_exact",
+      "failure_reason": ""
     },
     {
       "id": "web_weather_cited",
@@ -100,8 +100,8 @@
       "agent_status": "OK",
       "engine_source": "web-cache",
       "step_count": 3,
-      "latency_ms": 828,
-      "message": "Weather in Chennai, India: 30.3\u00b0C, partly cloudy, humidity 56%, wind 13.4 km/h.\n\nSources:\n[1] Open-Meteo Live Weather \u2014 https://open-meteo.com/",
+      "latency_ms": 966,
+      "message": "Weather in Chennai, India: 30.2\u00b0C, partly cloudy, humidity 56%, wind 13.4 km/h.\n\nSources:\n[1] Open-Meteo Live Weather \u2014 https://open-meteo.com/",
       "failure_reason": ""
     },
     {
@@ -112,7 +112,7 @@
       "agent_status": "OK",
       "engine_source": "rust-native-l0",
       "step_count": 0,
-      "latency_ms": 835,
+      "latency_ms": 1289,
       "message": "18 sensors, IR_Blaster=false (Goldfish 3-axis Accelerometer, Goldfish 3-axis Gyroscope, Goldfish 3-axis Magnetic field sensor, Goldfish Orientation sensor, Goldfish Ambient Tempera",
       "failure_reason": ""
     },
@@ -120,13 +120,13 @@
       "id": "multistep_battery_and_conn",
       "category": "multistep_agent",
       "goal": "Check my battery status and my connectivity status, then summarize both.",
-      "passed": false,
-      "agent_status": "FAILED",
+      "passed": true,
+      "agent_status": "OK",
       "engine_source": "llama.cpp-local",
-      "step_count": 25,
-      "latency_ms": 13554,
-      "message": "Incomplete after 5 steps (5 tool call(s)). Last: Last tool 'mcp.call' ok=false verified=false changed=false msg=Unknown MCP server 'com.google.android.contacts'. Screen: pkg=com.go",
-      "failure_reason": "status=FAILED, independent_verified=False, msg=Incomplete after 5 steps (5 tool call(s)). Last: Last tool 'mcp.call' ok=false v"
+      "step_count": 18,
+      "latency_ms": 15679,
+      "message": "1. Check my battery status: Battery 100% (charging), Thermal=NONE\n2. Check my connectivity status: Wi-Fi=true, Cellular=false, Bluetooth=true, NFC=false, USB_D",
+      "failure_reason": ""
     }
   ]
 }

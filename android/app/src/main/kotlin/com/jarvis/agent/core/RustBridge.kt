@@ -271,7 +271,7 @@ object RustBridge {
                 engineSource = "kotlin-fallback",
                 toolId = "calculator.compute",
                 intent = "calculator.compute",
-                targetPackage = "com.google.android.calculator",
+                targetPackage = null,
                 args = args,
                 riskTier = RiskTier.LOCAL_REVERSIBLE,
                 decision = "allow",
@@ -283,25 +283,24 @@ object RustBridge {
         }
         if (lower.contains("timer")) {
             val mins = Regex("(\\d+)").find(lower)?.groupValues?.get(1)?.toIntOrNull() ?: 5
-            return RouteEvaluation(kind = "matched", engineSource = "kotlin-fallback", toolId = "clock.set_timer", intent = "clock.set_timer", targetPackage = "com.google.android.deskclock", args = mapOf("seconds" to (mins * 60).toString()), riskTier = RiskTier.LOCAL_REVERSIBLE, decision = "allow", routeUs = elapsedUs())
+            return RouteEvaluation(kind = "matched", engineSource = "kotlin-fallback", toolId = "clock.set_timer", intent = "clock.set_timer", targetPackage = null, args = mapOf("seconds" to (mins * 60).toString()), riskTier = RiskTier.LOCAL_REVERSIBLE, decision = "allow", routeUs = elapsedUs())
         }
         if (lower.contains("alarm")) {
             val m = Regex("(\\d{1,2}):(\\d{2})").find(lower)
             val h = m?.groupValues?.get(1)?.toIntOrNull() ?: 7
             val min = m?.groupValues?.get(2)?.toIntOrNull() ?: 30
-            return RouteEvaluation(kind = "matched", engineSource = "kotlin-fallback", toolId = "clock.set_alarm", intent = "clock.set_alarm", targetPackage = "com.google.android.deskclock", args = mapOf("hour" to h.toString(), "minute" to min.toString()), riskTier = RiskTier.LOCAL_REVERSIBLE, decision = "allow", routeUs = elapsedUs())
+            return RouteEvaluation(kind = "matched", engineSource = "kotlin-fallback", toolId = "clock.set_alarm", intent = "clock.set_alarm", targetPackage = null, args = mapOf("hour" to h.toString(), "minute" to min.toString()), riskTier = RiskTier.LOCAL_REVERSIBLE, decision = "allow", routeUs = elapsedUs())
         }
         if (lower.contains("open ") || lower.contains("open pannu")) {
-            val pkg = when {
-                lower.contains("calc") -> "com.google.android.calculator"
-                lower.contains("cal") -> "com.google.android.calendar"
-                lower.contains("setting") -> "com.android.settings"
-                else -> "com.android.settings"
-            }
+            val appName = lower
+                .removePrefix("open ")
+                .removeSuffix(" open pannu")
+                .substringBefore(" and ")
+                .trim()
             if (locked) {
                 return RouteEvaluation(kind = "matched", engineSource = "kotlin-fallback", toolId = "app.launch", decision = "deny", reason = "device locked", routeUs = elapsedUs())
             }
-            return RouteEvaluation(kind = "matched", engineSource = "kotlin-fallback", toolId = "app.launch", targetPackage = pkg, args = mapOf("package" to pkg), riskTier = RiskTier.LOCAL_REVERSIBLE, decision = "allow", routeUs = elapsedUs())
+            return RouteEvaluation(kind = "matched", engineSource = "kotlin-fallback", toolId = "app.launch", targetPackage = null, args = mapOf("app_name" to appName), riskTier = RiskTier.LOCAL_REVERSIBLE, decision = "allow", routeUs = elapsedUs())
         }
         if (lower.startsWith("send sms ") || lower.startsWith("text ")) {
             val dec = if (confirmed) "allow" else "require_confirmation"

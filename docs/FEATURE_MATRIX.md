@@ -21,7 +21,7 @@
 | Parallel Workflow DAG + checkpoint resume | Emulator verified (offline) | `run-f3b3d3c8` + resume test PASS |
 | Plugin Registry (SHA-256 + approve/revoke) | Emulator verified (offline) | PASS |
 | `VirtualDisplay` manager | Emulator verified (offline) | Create/release PASS |
-| `AgentLoop` (ReAct: Observe → Plan → Authorize → Act → Verify) | Emulator verified (in-app + test) | Local `Qwen2.5-0.5B` (`llama.cpp-local`): freeform (`1,942 ms`, `29.3 tok/s`) & tool-call `device.battery_status` (`1,097 ms`, verified) — no bare `ESCALATED` |
+| `AgentLoop` (ReAct + `SubgoalTracker` + `ToolSchemaRegistry` + balanced JSON parser) | Emulator verified (in-app + test) | **`0.5B` default: 5/5 (41.1 s, +532 MB RSS)** vs `1.5B` 5/5 (115.6 s, +1,102 MB RSS); rejects hallucinated args & premature `done:true`; passes unseen 2-step & 3-step goals |
 | Live Web Intelligence (weather, news, research, citations) | Emulator verified (in-app + test) | Open-Meteo (`2,055–2,070 ms`), Google News RSS (`1,102–1,878 ms`, 4 clickable sources), Wikipedia/DDG (`3,862 ms`, 2 sources); non-HTTPS blocked; web prompt-injection fenced |
 | Web SQLite Cache (`DB_VERSION = 2` migration) & Offline Fallback | Emulator verified (in-app + offline) | `v1 → v2` upgrade lossless; `2–5 ms` lookup (`21 ms` offline UI tap with Wi-Fi + data off) |
 | Hands-Free `JarvisVoiceService` (`HEY JARVIS` + STT + Agent + TTS) | Emulator verified (in-app + test) | Live `WAKE ON` foreground `microphone` service toggle + `ACTION_STOP` halt + unseen voice weather E2E (`stt=81 ms`, `total=4,185 ms`) |
@@ -33,7 +33,8 @@
 | Formal verification — Kani (`jarvis-scheduler` / `jarvis-policy`) | Partial PASS (`scheduler` 4/4) | Kani `0.69.0` (`CBMC 6.11.0`): `jarvis-scheduler` **`4/4` (`0/31` checks failed, `0.03 s`)**; `jarvis-policy` 8 harnesses authored (exceeded 90 s local CBMC bound on `Arc`/`BTreeSet`; retained in CI). See `docs/FORMAL_VERIFICATION.md` |
 | Formal verification — Rattle / AnTT workspace | Isolated workspace + vectors PASS | `verification/rattle/` (`policy_model.rt`, `Dockerfile.rattle`, x86-64 CI) + **14/14 shared conformance vectors PASS** against production Rust |
 | Google LiteRT-LM `0.21.0` evaluation | Evaluated & excluded | D8 rejected JDK 25 bytecode (`class file major version 69`); `LocalLlmBackendSelector` probes backends honestly, `llama.cpp` remains active (`docs/LITERT_LM_EVAL.md`) |
-| AndroidWorld benchmark harness | 10-task API 35 subset PASS | `10/10 (100.0%)`, `23,550 ms` (`benchmarks/android_world/latest_results.json`); full 116-task API 33 run pending API 33 AVD + 20 benchmark APKs |
+| Dynamic `AppResolver` (no hardcoded packages + fuzzy match + DocumentsUI fallback) | Emulator verified (in-app + test) | `dynamicAppResolverWorksWithoutHardcodedPackages` PASS: `files` → `com.google.android.documentsui`, typo `calender` → `com.google.android.calendar`, arbitrary labels & `null` for missing apps |
+| AndroidWorld & Custom Multi-App benchmarks (zero ADB fallback) | **10/10 PASS each** | `agent/execute` live RPC: AndroidWorld **`10/10 (21,882 ms)`**, Custom **`10/10 (25,388 ms)`**; full 116-task API 33 run pending API 33 AVD + 20 benchmark APKs |
 | Physical Redmi Note 14 Pro+ 5G / HyperOS / mic / battery / thermal soak | Pending physical device | Requires physical phone & real-mic tests |
 | Optional Level 3 Cloud Gateway | Implemented | Disabled by default; requires owner endpoint/key |
 | Shizuku third-party VirtualDisplay app launch | Implemented | Requires Shizuku authorized on device |

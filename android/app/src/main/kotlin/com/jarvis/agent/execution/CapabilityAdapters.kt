@@ -186,18 +186,23 @@ object CapabilityAdapters {
                 launchIntent(context, Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "Opened ${args["section"] ?: "system"} settings")
             }
             "app.discover" -> {
-                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                val apps = context.packageManager.queryIntentActivities(intent, 0)
-                    .map { "${it.loadLabel(context.packageManager)} (${it.activityInfo.packageName})" }
-                    .distinct().sorted()
-                AdapterResult(true, true, false, ExecutionStrategy.NATIVE_SDK, "Found ${apps.size} launchable apps: ${apps.take(8).joinToString(", ")}")
+                val apps = AppResolver.listLaunchable(context)
+                    .map { "${it.first} (${it.second})" }
+                AdapterResult(true, true, false, ExecutionStrategy.NATIVE_SDK, "Found ${apps.size} launchable apps: ${apps.take(12).joinToString(", ")}")
             }
             "app.launch" -> {
-                val pkg = targetPackage ?: args["package"]
-                    ?: return AdapterResult(false, false, false, ExecutionStrategy.INTENT_OR_DEEP_LINK, "No package specified")
-                val intent = context.packageManager.getLaunchIntentForPackage(pkg)
-                    ?: return AdapterResult(false, false, false, ExecutionStrategy.INTENT_OR_DEEP_LINK, "App '$pkg' not installed or not launchable")
-                launchIntent(context, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "Launched $pkg")
+                val reqPkg = targetPackage ?: args["package"]
+                val reqName = args["app_name"] ?: args["name"]
+                val resolved = AppResolver.resolve(context, reqPkg, reqName)
+                    ?: return AdapterResult(
+                        false, false, false, ExecutionStrategy.INTENT_OR_DEEP_LINK,
+                        "App '${reqName ?: reqPkg ?: "unknown"}' not installed or not launchable"
+                    )
+                launchIntent(
+                    context,
+                    resolved.intent,
+                    "Launched ${resolved.label} (${resolved.packageName}) via ${resolved.method}"
+                )
             }
             "calculator.compute" -> {
                 val expr = args["expression"] ?: ""

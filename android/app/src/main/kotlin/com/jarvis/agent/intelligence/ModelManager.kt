@@ -46,6 +46,16 @@ class ModelManager(private val context: Context) {
             sha256 = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
             approxSizeMb = 469,
             license = "Apache-2.0"
+        ),
+        ModelSpec(
+            id = "qwen2.5-1.5b-q4",
+            displayName = "Qwen2.5 1.5B Instruct (Q4_K_M)",
+            kind = "llm_gguf",
+            filename = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            url = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            sha256 = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+            approxSizeMb = 1065,
+            license = "Apache-2.0"
         )
     )
 
