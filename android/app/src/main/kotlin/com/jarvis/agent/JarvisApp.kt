@@ -1,6 +1,7 @@
 package com.jarvis.agent
 
 import android.app.Application
+import com.jarvis.agent.agent.AgentLoop
 import com.jarvis.agent.data.JarvisDatabase
 import com.jarvis.agent.execution.UniversalExecutionEngine
 import com.jarvis.agent.execution.VirtualDisplayManager
@@ -9,10 +10,15 @@ import com.jarvis.agent.mcp.LocalMcpServer
 import com.jarvis.agent.plugins.PluginRegistry
 import com.jarvis.agent.voice.SherpaVoiceEngine
 import com.jarvis.agent.voice.VoiceEngine
+import com.jarvis.agent.web.WebIntelligence
 import com.jarvis.agent.workflow.WorkflowExecutor
 
 class JarvisApp : Application() {
     lateinit var database: JarvisDatabase
+        private set
+    lateinit var webIntelligence: WebIntelligence
+        private set
+    lateinit var agentLoop: AgentLoop
         private set
     lateinit var engine: UniversalExecutionEngine
         private set
@@ -34,7 +40,11 @@ class JarvisApp : Application() {
     override fun onCreate() {
         super.onCreate()
         database = JarvisDatabase(this)
-        engine = UniversalExecutionEngine(this, database)
+        webIntelligence = WebIntelligence(database)
+        agentLoop = AgentLoop(this, webIntelligence)
+        engine = UniversalExecutionEngine(this, database).apply {
+            attachAgentLoop(agentLoop)
+        }
         voiceEngine = VoiceEngine(this)
         sherpaVoice = SherpaVoiceEngine(this)
         modelManager = ModelManager(this)

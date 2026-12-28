@@ -1,5 +1,11 @@
 package com.jarvis.agent.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,10 +15,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -24,47 +32,106 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.jarvis.agent.agent.AgentStepTrace
 import com.jarvis.agent.core.ActionReceipt
 import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.execution.UniversalExecutionEngine
+import com.jarvis.agent.services.JarvisVoiceService
 import com.jarvis.agent.ui.theme.JarvisColors
+import com.jarvis.agent.voice.SherpaVoiceEngine
 import com.jarvis.agent.voice.VoiceEngine
 import com.jarvis.agent.voice.VoiceState
+import com.jarvis.agent.web.WebSource
+import kotlinx.coroutines.launch
 import kotlin.math.sin
 
 @Composable
 fun AssistantScreen(
     engine: UniversalExecutionEngine,
-    voiceEngine: VoiceEngine
+    voiceEngine: VoiceEngine,
+    sherpaVoice: SherpaVoiceEngine
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     val isStopped by engine.isStopped.collectAsState()
+    val isThinking by engine.isThinking.collectAsState()
+    val agentSteps by engine.agentSteps.collectAsState()
+    val lastSources by engine.lastSources.collectAsState()
     val receipts by engine.recentReceipts.collectAsState()
     val pending by engine.pendingConfirmation.collectAsState()
     val powerMode by engine.powerMode.collectAsState()
+
     val voiceState by voiceEngine.state.collectAsState()
     val partial by voiceEngine.partialTranscript.collectAsState()
     val localeTag by voiceEngine.localeTag.collectAsState()
     val rmsLevel by voiceEngine.rmsLevel.collectAsState()
     val lastTtfaMs by voiceEngine.lastTtfaMs.collectAsState()
+
+    val handsFreeActive by JarvisVoiceService.active.collectAsState()
+    val handsFreeRms by JarvisVoiceService.rms.collectAsState()
+    val handsFreeTranscript by JarvisVoiceService.liveTranscript.collectAsState()
     val micLabel = remember { voiceEngine.activeInputDeviceLabel() }
 
     var commandText by remember { mutableStateOf("") }
     var voiceNotice by remember { mutableStateOf<String?>(null) }
 
+    val startHandsFree = {
+        val intent = Intent(context, JarvisVoiceService::class.java)
+        ContextCompat.startForegroundService(context, intent)
+    }
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            voiceNotice = null
+            startHandsFree()
+        } else {
+            voiceNotice = "RECORD_AUDIO permission denied"
+        }
+    }
+
+    val toggleHandsFree: () -> Unit = {
+        if (handsFreeActive) {
+            context.startService(Intent(context, JarvisVoiceService::class.java).setAction(JarvisVoiceService.ACTION_STOP))
+        } else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            voiceNotice = null
+            startHandsFree()
+        } else {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val runSmart: (String, Boolean) -> Unit = { cmd, speakReply ->
+        if (cmd.isNotBlank()) {
+            scope.launch {
+                if (speakReply) {
+                    sherpaVoice.playAckInstant("on_it", actuallyWriteAudio = true)
+                }
+                val receipt = engine.executeSmart(cmd)
+                if (speakReply) {
+                    sherpaVoice.synthesizeDetailed(receipt.message.take(180), playAudio = true)
+                }
+            }
+        }
+    }
+
     val quickChips = listOf(
+        "What is the weather in Chennai?",
+        "Latest news about Android",
+        "Who invented Rust programming language?",
+        "Open Settings",
         "Open Calculator and compute 250 × 48",
         "Check battery status",
         "Check connectivity",
-        "List apps",
-        "Sensors",
-        "Set a 5 minute timer",
-        "Set alarm for 7:30 pm",
-        "Read notifications",
-        "calculator open pannu"
+        "Set a 5 minute timer"
     )
 
     Column(
@@ -88,7 +155,7 @@ fun AssistantScreen(
                     letterSpacing = 1.6.sp
                 )
                 Text(
-                    "Core: ${if (RustBridge.isNativeLoaded) "Rust Native" else "Kotlin Fallback"} • $powerMode",
+                    "Core: ${if (RustBridge.isNativeLoaded) "Rust Native" else "Kotlin"} • $powerMode",
                     color = JarvisColors.TextSecondary,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace
@@ -100,6 +167,10 @@ fun AssistantScreen(
                         engine.resetEmergencyStop()
                     } else {
                         voiceEngine.stopAll()
+                        sherpaVoice.stopAll()
+                        if (handsFreeActive) {
+                            context.startService(Intent(context, JarvisVoiceService::class.java).setAction(JarvisVoiceService.ACTION_STOP))
+                        }
                         engine.triggerEmergencyStop("ui_button")
                     }
                 },
@@ -115,15 +186,25 @@ fun AssistantScreen(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
-        // Live Voice Waveform Card
+        // Live Voice Waveform Card + Hands-Free Sherpa-ONNX Wake-Word Toggle
+        val effectiveListening = handsFreeActive || voiceState == VoiceState.LISTENING
+        val effectiveRms = if (handsFreeActive) handsFreeRms else rmsLevel
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(82.dp)
+                .height(88.dp)
                 .background(JarvisColors.Surface, RoundedCornerShape(14.dp))
-                .border(1.dp, if (isStopped) JarvisColors.Crimson else JarvisColors.Border, RoundedCornerShape(14.dp))
+                .border(
+                    1.dp,
+                    when {
+                        isStopped -> JarvisColors.Crimson
+                        handsFreeActive -> JarvisColors.Emerald
+                        else -> JarvisColors.Border
+                    },
+                    RoundedCornerShape(14.dp)
+                )
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
@@ -134,45 +215,53 @@ fun AssistantScreen(
                 ) {
                     Text(
                         when {
-                            isStopped -> "EMERGENCY STOP ACTIVE — DISPATCH HALTED"
+                            isStopped -> "EMERGENCY STOP ACTIVE — ALL HALTED"
+                            isThinking -> "THINKING / PLANNING..."
+                            handsFreeActive -> "HANDS-FREE 'HEY JARVIS' (SHERPA-ONNX)"
                             voiceState == VoiceState.LISTENING -> "LISTENING ($localeTag)..."
-                            else -> "OFFLINE-FIRST • L0 READY ($localeTag)"
+                            else -> "OFFLINE-FIRST • L0 + AGENT READY"
                         },
-                        color = if (isStopped) JarvisColors.Crimson else JarvisColors.Cyan,
+                        color = when {
+                            isStopped -> JarvisColors.Crimson
+                            isThinking -> JarvisColors.Amber
+                            handsFreeActive -> JarvisColors.Emerald
+                            else -> JarvisColors.Cyan
+                        },
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FilterChip(
-                            selected = true,
-                            onClick = { voiceEngine.setLocale("en-IN") },
-                            label = { Text("EN", fontSize = 10.sp) },
-                            modifier = Modifier.height(24.dp)
-                        )
-                    }
+                    FilterChip(
+                        selected = handsFreeActive,
+                        onClick = { toggleHandsFree() },
+                        label = { Text(if (handsFreeActive) "WAKE ON" else "WAKE OFF", fontSize = 9.sp) },
+                        modifier = Modifier.height(24.dp)
+                    )
                 }
-                VoiceWaveform(active = voiceState == VoiceState.LISTENING, stopped = isStopped, rmsLevel = rmsLevel)
+                VoiceWaveform(active = effectiveListening || isThinking, stopped = isStopped, rmsLevel = if (isThinking) 0.65f else effectiveRms)
                 Text(
-                    "$micLabel${if (lastTtfaMs > 0) " • TTFA=${lastTtfaMs}ms" else ""}",
+                    "$micLabel • EN${if (lastTtfaMs > 0) " • TTFA=${lastTtfaMs}ms" else ""}",
                     color = JarvisColors.TextSecondary, fontSize = 9.sp, fontFamily = FontFamily.Monospace
                 )
             }
         }
 
-        if (!voiceNotice.isNullOrBlank() || partial.isNotBlank()) {
+        val liveLine = voiceNotice ?: handsFreeTranscript.takeIf { it.isNotBlank() }?.let { "Voice: $it" } ?: partial.takeIf { it.isNotBlank() }?.let { "Heard: $it" }
+        if (!liveLine.isNullOrBlank()) {
             Spacer(Modifier.height(4.dp))
             Text(
-                voiceNotice ?: "Heard: $partial",
+                liveLine,
                 color = JarvisColors.Amber,
                 fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace
+                fontFamily = FontFamily.Monospace,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
         // Explicit Owner Confirmation Gate for External/Irreversible Actions
         pending?.let { conf ->
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(8.dp))
             Card(
                 colors = CardDefaults.cardColors(containerColor = JarvisColors.CrimsonDark),
                 shape = RoundedCornerShape(12.dp),
@@ -203,30 +292,66 @@ fun AssistantScreen(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
-        // Quick Command Chips
+        // Quick Command Chips (Web Intelligence + Native + Agent)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(quickChips) { chip ->
                 AssistChip(
-                    onClick = { engine.executeCommand(chip) },
+                    onClick = { runSmart(chip, false) },
                     label = { Text(chip, fontSize = 11.sp, color = JarvisColors.TextPrimary) }
                 )
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        // Live AgentLoop Trace Chips
+        if (agentSteps.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(agentSteps, key = { "${it.stepIndex}_${it.phase}" }) { s ->
+                    AgentStepChip(s)
+                }
+            }
+        }
+
+        // Clickable Grounded Web Source Citations
+        if (lastSources.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(lastSources, key = { it.url }) { src ->
+                    SourceChip(src) {
+                        if (src.url.startsWith("https://")) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(src.url))
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
 
         // Action Receipts Stream
         Text(
-            "EXECUTION RECEIPTS (${receipts.size})",
-            color = JarvisColors.TextSecondary,
+            "EXECUTION RECEIPTS (${receipts.size})${if (isThinking) " • RUNNING AGENT..." else ""}",
+            color = if (isThinking) JarvisColors.Amber else JarvisColors.TextSecondary,
             fontSize = 10.sp,
             fontFamily = FontFamily.Monospace,
             letterSpacing = 1.2.sp
         )
         Spacer(Modifier.height(6.dp))
+        val receiptsListState = rememberLazyListState()
+        LaunchedEffect(receipts.firstOrNull()?.actionId) {
+            if (receipts.isNotEmpty()) {
+                receiptsListState.animateScrollToItem(0)
+            }
+        }
         LazyColumn(
+            state = receiptsListState,
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -237,7 +362,7 @@ fun AssistantScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        // Command Input + Voice Button
+        // Command Input + Offline Voice Button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -246,7 +371,7 @@ fun AssistantScreen(
             OutlinedTextField(
                 value = commandText,
                 onValueChange = { commandText = it },
-                placeholder = { Text("Type English command...", fontSize = 13.sp, maxLines = 1) },
+                placeholder = { Text("Ask anything or command Jarvis...", fontSize = 13.sp, maxLines = 1) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp)
@@ -255,7 +380,7 @@ fun AssistantScreen(
                 onClick = {
                     voiceNotice = null
                     voiceEngine.startListening(
-                        onFinalResult = { heard -> engine.executeCommand(heard) },
+                        onFinalResult = { heard -> runSmart(heard, true) },
                         onError = { err -> voiceNotice = err }
                     )
                 },
@@ -268,8 +393,9 @@ fun AssistantScreen(
             IconButton(
                 onClick = {
                     if (commandText.isNotBlank()) {
-                        engine.executeCommand(commandText)
+                        val toRun = commandText
                         commandText = ""
+                        runSmart(toRun, false)
                     }
                 },
                 modifier = Modifier.background(JarvisColors.Cyan, RoundedCornerShape(12.dp))
@@ -277,6 +403,49 @@ fun AssistantScreen(
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Run", tint = JarvisColors.Void)
             }
         }
+    }
+}
+
+@Composable
+private fun AgentStepChip(step: AgentStepTrace) {
+    val color = when (step.phase) {
+        "OBSERVE" -> JarvisColors.Cyan
+        "PLAN" -> JarvisColors.Amber
+        "AUTHORIZE" -> JarvisColors.Crimson
+        "ACT", "VERIFY", "ANSWER" -> JarvisColors.Emerald
+        else -> JarvisColors.Crimson
+    }
+    Column(
+        modifier = Modifier
+            .widthIn(max = 220.dp)
+            .background(JarvisColors.SurfaceElevated, RoundedCornerShape(8.dp))
+            .border(1.dp, color.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    ) {
+        Text("[${step.phase}]", color = color, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        Text(step.detail, color = JarvisColors.TextSecondary, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun SourceChip(src: WebSource, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .widthIn(max = 200.dp)
+            .background(JarvisColors.Surface, RoundedCornerShape(8.dp))
+            .border(1.dp, JarvisColors.Cyan.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "↗ ${src.title}",
+            color = JarvisColors.Cyan,
+            fontSize = 9.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontFamily = FontFamily.Monospace
+        )
     }
 }
 

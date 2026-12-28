@@ -1,6 +1,8 @@
 package com.jarvis.agent.execution
 
 import android.content.Context
+import com.jarvis.agent.agent.AgentLoop
+import com.jarvis.agent.agent.AgentStepTrace
 import com.jarvis.agent.core.ActionReceipt
 import com.jarvis.agent.core.CancellationState
 import com.jarvis.agent.core.DiagnosticEvent
@@ -9,6 +11,8 @@ import com.jarvis.agent.core.PowerMode
 import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.data.JarvisDatabase
 import com.jarvis.agent.intelligence.IntelligenceRouter
+import com.jarvis.agent.intelligence.NativeLlamaEngine
+import com.jarvis.agent.web.WebSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,8 +41,24 @@ class UniversalExecutionEngine(
     private val _pendingConfirmation = MutableStateFlow<PendingConfirmation?>(null)
     val pendingConfirmation: StateFlow<PendingConfirmation?> = _pendingConfirmation.asStateFlow()
 
+    @Volatile
+    private var agentLoop: AgentLoop? = null
+
+    private val _agentSteps = MutableStateFlow<List<AgentStepTrace>>(emptyList())
+    val agentSteps: StateFlow<List<AgentStepTrace>> = _agentSteps.asStateFlow()
+
+    private val _lastSources = MutableStateFlow<List<WebSource>>(emptyList())
+    val lastSources: StateFlow<List<WebSource>> = _lastSources.asStateFlow()
+
+    private val _isThinking = MutableStateFlow(false)
+    val isThinking: StateFlow<Boolean> = _isThinking.asStateFlow()
+
     private val _events = MutableStateFlow<List<DiagnosticEvent>>(emptyList())
     val events: StateFlow<List<DiagnosticEvent>> = _events.asStateFlow()
+
+    fun attachAgentLoop(loop: AgentLoop) {
+        this.agentLoop = loop
+    }
 
     init {
         _recentReceipts.value = db.listReceipts(40)
@@ -53,7 +73,9 @@ class UniversalExecutionEngine(
     fun triggerEmergencyStop(source: String = "manual"): CancellationState {
         emergencyStopped = true
         _isStopped.value = true
+        _isThinking.value = false
         _pendingConfirmation.value = null
+        NativeLlamaEngine.cancelGeneration()
         val (epoch, state) = RustBridge.triggerEmergencyStop()
         logEvent("WARN", "STOP", "EMERGENCY STOP from $source (epoch=$epoch, state=$state)")
         return state
@@ -76,10 +98,93 @@ class UniversalExecutionEngine(
         return executeCommand(pending.command, ownerConfirmed = true)
     }
 
-    fun executeCommand(
+    /**
+     * Full intelligent execution entrypoint:
+     * 1) Runs deterministic Rust L0/L1 fast path (<5ms) first.
+     * 2) On L0/L1 miss (`ESCALATED`), automatically runs the ReAct AgentLoop (live web + cache,
+     *    on-device llama.cpp, or opt-in cloud gateway) instead of stopping at an ESCALATED message.
+     */
+    suspend fun executeSmart(
         rawCommand: String,
         trustLevel: String = "owner_direct",
         ownerConfirmed: Boolean = false
+    ): ActionReceipt {
+        val cleaned = rawCommand.trim()
+            .replace(Regex("(?i)^(hey\\s+jarvis|ok\\s+jarvis|jarvis)[,.:!\\s]+"), "")
+            .trim()
+            .ifBlank { rawCommand.trim() }
+
+        _agentSteps.value = emptyList()
+        _lastSources.value = emptyList()
+
+        val fastReceipt = executeCommand(cleaned, trustLevel, ownerConfirmed, persistEscalation = false)
+        if (fastReceipt.status != "ESCALATED") {
+            return fastReceipt
+        }
+
+        val loop = agentLoop ?: run {
+            persistReceipt(fastReceipt)
+            return fastReceipt
+        }
+        if (emergencyStopped) return fastReceipt
+
+        val startNs = System.nanoTime()
+        _isThinking.value = true
+        return try {
+            val res = loop.run(
+                userGoal = cleaned,
+                isStopped = { emergencyStopped },
+                onStep = { step ->
+                    _agentSteps.value = _agentSteps.value + step
+                }
+            )
+            _lastSources.value = res.sources
+            val totalMs = (System.nanoTime() - startNs) / 1_000_000L + fastReceipt.totalMs
+            val receipt = buildReceipt(
+                actionId = UUID.randomUUID().toString().take(8),
+                toolId = when (res.engineUsed) {
+                    "live-web" -> "agent.web_search"
+                    "web-cache" -> "agent.web_cache"
+                    "llama.cpp-local" -> "agent.local_llm"
+                    "cloud-gateway" -> "agent.cloud_llm"
+                    "emergency-stop" -> "policy.emergency_stop"
+                    else -> "agent.loop"
+                },
+                command = cleaned,
+                strategy = null,
+                source = res.engineUsed,
+                status = when {
+                    res.engineUsed == "emergency-stop" -> "STOPPED"
+                    res.ok -> "OK"
+                    else -> "FAILED"
+                },
+                committed = res.ok,
+                verified = res.ok,
+                cancelState = if (res.engineUsed == "emergency-stop") CancellationState.CANCELLATION_CONFIRMED else CancellationState.NONE,
+                message = RustBridge.redact(res.finalAnswer),
+                routeUs = fastReceipt.routeUs,
+                policyUs = fastReceipt.policyUs,
+                execMs = res.totalMs,
+                totalMs = totalMs,
+                idemKey = ""
+            )
+            persistReceipt(receipt)
+            logEvent(
+                if (res.ok) "INFO" else "WARN",
+                "AGENT",
+                "${receipt.toolId} [${receipt.status}] engine=${res.engineUsed} steps=${res.steps.size} total=${res.totalMs}ms"
+            )
+            receipt
+        } finally {
+            _isThinking.value = false
+        }
+    }
+
+    fun executeCommand(
+        rawCommand: String,
+        trustLevel: String = "owner_direct",
+        ownerConfirmed: Boolean = false,
+        persistEscalation: Boolean = true
     ): ActionReceipt {
         val startNs = System.nanoTime()
         val actionId = UUID.randomUUID().toString().take(8)
@@ -135,13 +240,15 @@ class UniversalExecutionEngine(
 
         if (eval.kind == "escalate") {
             val escalationMsg = IntelligenceRouter.explainEscalation(rawCommand, _powerMode.value)
-            logEvent("INFO", "ROUTER", "L0 miss -> escalated (${eval.reason})")
+            if (persistEscalation) {
+                logEvent("INFO", "ROUTER", "L0 miss -> escalated (${eval.reason})")
+            }
             val receipt = buildReceipt(
                 actionId, "router.escalate", rawCommand, null, eval.engineSource,
                 "ESCALATED", false, false, CancellationState.NONE, escalationMsg,
                 eval.routeUs, eval.policyUs, 0, (System.nanoTime() - startNs) / 1_000_000L, ""
             )
-            persistReceipt(receipt)
+            if (persistEscalation) persistReceipt(receipt)
             return receipt
         }
 
@@ -254,7 +361,7 @@ class UniversalExecutionEngine(
 
     private fun persistReceipt(receipt: ActionReceipt) {
         db.recordReceipt(receipt)
-        _recentReceipts.value = listOf(receipt) + _recentReceipts.value.take(49)
+        _recentReceipts.value = listOf(receipt) + _recentReceipts.value.filterNot { it.actionId == receipt.actionId }.take(49)
     }
 
     private fun buildReceipt(

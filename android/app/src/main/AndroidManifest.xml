@@ -18,6 +18,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
@@ -151,6 +152,12 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Owner-controlled agent HUD overlay with emergency stop" />
         </service>
+
+        <!-- Hands-free offline Sherpa-ONNX Voice Assistant Foreground Service -->
+        <service
+            android:name=".services.JarvisVoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- Home-screen Widget -->
         <receiver

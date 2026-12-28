@@ -6,7 +6,7 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 | Artifact | Size | Details | SHA-256 |
 | --- | --- | --- | --- |
-| `app-debug.apk` | 133 MB | Rust L0/Policy + `llama.cpp` (with mid-prefill abort) + Sherpa-ONNX 2.0.4 (optimal `STT=2t / KWS=2t / TTS=4t`, `▁HE Y ▁JA R VI S :2.0 #0.10`) + ML Kit OCR | `86c8d9d79766096ecf9cef56b333b450d884b0a31e18ba46cd712ef1ad1af1d1` |
+| `app-debug.apk` | 133 MB | Rust L0/Policy + `llama.cpp` (mid-prefill abort + `AgentLoop` tool-use) + Sherpa-ONNX 2.0.4 (`JarvisVoiceService` hands-free, `STT=2t / KWS=2t / TTS=4t`, `▁HE Y ▁JA R VI S :2.0 #0.10`) + `WebIntelligence` (SQLite cache DB v2) + ML Kit OCR | `34cc958c0cebe6eecc0635ef7c87169bc6e5ac58791a28b71bb5336ed550b5aa` |
 | `libjarvis_core.so` | 724 KB | Rust `aarch64-linux-android`, API 28, LTO, `0x4000` (16 KB) aligned | `20807e56896763e0559bbf162611d53770d760d607db45b3d09f7cd0b3f992f6` |
 | `libjarvis_llama.so` | 7.0 MB | `ggml-org/llama.cpp` `b13742` + `ggml_abort_callback`, `0x4000` (16 KB) aligned | `a784cd99504e08c3cd0827c3624508352d4aa287f26d551727fcfaaddfcda5fb` |
 
@@ -66,6 +66,25 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
   - Before load: `availRam=2,416 MB`, `nativeHeap=6 MB`, `javaHeap=4 MB`, `thermal=0`, `battery=100%`
   - Loaded (`Qwen2.5-0.5B`): `availRam=2,214 MB`, `nativeHeap=552 MB`, `javaHeap=7 MB`, `thermal=0`
   - After `unloadModel()`: `availRam=2,354 MB`, **`nativeHeap=9 MB`** (**543 MB freed cleanly!**)
+
+## Intelligent Agent Loop & Live Web Intelligence Benchmarks (`JarvisAgentAndWebTest`, 3/3 PASS)
+
+| Scenario | Engine / Source | Measured Latency | Observed Outcome |
+| --- | --- | ---: | --- |
+| Live Weather (Chennai, live UI tap) | `live-web` (Open-Meteo) | `2,055 ms` | `30.1°C, rain, humidity 56%, wind 13.5 km/h` + citation chip |
+| Live Weather (Tokyo, cold API) | `live-web` (Open-Meteo) | `2,070 ms` | `9.9°C, clear sky, humidity 41%, wind 4.6 km/h` + citation |
+| Cached Weather (Chennai / Tokyo, UI & test) | `web-cache` (SQLite DB v2) | **`1–26 ms`** (`2–5 ms` lookup) | Served identically online **and** with Wi-Fi + data disabled |
+| Live News (`"Latest news about Android"`, UI tap) | `live-web` (Google News RSS) | `1,878 ms` | 4 live headlines + clickable HTTPS chips |
+| Live News (`"Latest news about Kotlin"`) | `live-web` (Google News RSS) | `1,102 ms` | 4 live headlines + citations |
+| Live Research (`"Who invented Rust programming language?"`, UI tap) | `live-web` (Wikipedia/DDG) | `3,862 ms` | 2 sources cited; sentence-boundary clean trim |
+| Unseen Freeform Prompt (2 battery tips) | `llama.cpp-local` (`Qwen2.5-0.5B`) | `1,942 ms` (`56 tok`, `29.3 tok/s`) | `[OBSERVE] → [PLAN] → [ANSWER]`, grounded plain English |
+| Unseen Tool-Use Request (phone charge) | `llama.cpp-local` + `jarvis-policy` | `1,097 ms` (`12 tok`, `11.1 tok/s`) | Proposed `device.battery_status` → verified `Battery 100% (charging), Thermal=NONE` |
+| Unseen Voice Query (`weather_london.wav`, `Daniel` 160 WPM) | Sherpa STT → `live-web` → VITS TTS | `stt=81 ms`, `tts=2,223 ms`, `total=4,185 ms` | Heard `'T IS THE WEATHER IN LONDON TO DAY'` → `10.6°C, clear sky` (normalized `"to day"`) |
+| Plain `http://` URL Read | `WebIntelligence` security gate | `< 1 ms` | Explicitly blocked: `Blocked non-HTTPS URL for security.` |
+| Web Prompt-Injection Fence | Rust pre-LLM fence | `< 1 ms` | `blocked=true` on untrusted web override |
+| Hands-Free `JarvisVoiceService` | Foreground `microphone` service | Live UI toggle PASS | Active green waveform + status notification + clean `ACTION_STOP` halt |
+
+*(Regression suite: `JarvisInstrumentedTest` **11/11 PASS** in `23.965 s` with Wi-Fi + mobile data disabled; `testDebugUnitTest` PASS; `AndroidRuntime:E` empty.)*
 
 ## Real-Device Benchmarks Remaining (Cannot Be Measured on Emulator)
 

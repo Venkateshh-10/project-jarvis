@@ -21,6 +21,11 @@
 | Parallel Workflow DAG + checkpoint resume | Emulator verified (offline) | `run-f3b3d3c8` + resume test PASS |
 | Plugin Registry (SHA-256 + approve/revoke) | Emulator verified (offline) | PASS |
 | `VirtualDisplay` manager | Emulator verified (offline) | Create/release PASS |
+| `AgentLoop` (ReAct: Observe → Plan → Authorize → Act → Verify) | Emulator verified (in-app + test) | Local `Qwen2.5-0.5B` (`llama.cpp-local`): freeform (`1,942 ms`, `29.3 tok/s`) & tool-call `device.battery_status` (`1,097 ms`, verified) — no bare `ESCALATED` |
+| Live Web Intelligence (weather, news, research, citations) | Emulator verified (in-app + test) | Open-Meteo (`2,055–2,070 ms`), Google News RSS (`1,102–1,878 ms`, 4 clickable sources), Wikipedia/DDG (`3,862 ms`, 2 sources); non-HTTPS blocked; web prompt-injection fenced |
+| Web SQLite Cache (`DB_VERSION = 2` migration) & Offline Fallback | Emulator verified (in-app + offline) | `v1 → v2` upgrade lossless; `2–5 ms` lookup (`21 ms` offline UI tap with Wi-Fi + data off) |
+| Hands-Free `JarvisVoiceService` (`HEY JARVIS` + STT + Agent + TTS) | Emulator verified (in-app + test) | Live `WAKE ON` foreground `microphone` service toggle + `ACTION_STOP` halt + unseen voice weather E2E (`stt=81 ms`, `total=4,185 ms`) |
+| `AssistantScreen` live trace chips & Emergency Stop | Emulator verified (in-app) | Live `[OBSERVE]/[PLAN]/[ACT]/[VERIFY]/[ANSWER]` chips, clickable `↗` sources, auto-scroll newest receipt, unified STOP halting voice/service/LLM/engine |
 | Physical Redmi Note 14 Pro+ 5G / HyperOS / mic / battery / thermal soak | Pending physical device | Requires physical phone & real-mic tests |
 | Optional Level 3 Cloud Gateway | Implemented | Disabled by default; requires owner endpoint/key |
 | Shizuku third-party VirtualDisplay app launch | Implemented | Requires Shizuku authorized on device |

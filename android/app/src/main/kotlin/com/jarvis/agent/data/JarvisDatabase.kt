@@ -108,10 +108,30 @@ class JarvisDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS web_cache (
+                query_key TEXT PRIMARY KEY,
+                response_json TEXT NOT NULL,
+                cached_at_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Explicit backwards-compatible migrations go here for v2+.
+        // Explicit backwards-compatible migrations: preserve all existing tables/rows and add new tables.
+        if (oldVersion < 2) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS web_cache (
+                    query_key TEXT PRIMARY KEY,
+                    response_json TEXT NOT NULL,
+                    cached_at_ms INTEGER NOT NULL
+                )
+                """.trimIndent()
+            )
+        }
         onCreate(db)
     }
 
@@ -321,6 +341,25 @@ class JarvisDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
         return "n=${receipts.size} | route p50=${p(routeUs, 0.5)}µs p95=${p(routeUs, 0.95)}µs | total p50=${p(totalMs, 0.5)}ms p95=${p(totalMs, 0.95)}ms p99=${p(totalMs, 0.99)}ms"
     }
 
+    fun putWebCache(queryKey: String, responseJson: String) {
+        val cv = ContentValues().apply {
+            put("query_key", queryKey)
+            put("response_json", responseJson)
+            put("cached_at_ms", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("web_cache", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getWebCache(queryKey: String): Pair<String, Long>? {
+        readableDatabase.rawQuery(
+            "SELECT response_json, cached_at_ms FROM web_cache WHERE query_key = ? LIMIT 1",
+            arrayOf(queryKey)
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return c.getString(0) to c.getLong(1)
+        }
+    }
+
     fun exportAllAsJson(): String {
         val memories = searchMemory("", 500)
         val receipts = listReceipts(100)
@@ -329,6 +368,6 @@ class JarvisDatabase(context: Context) : SQLiteOpenHelper(context, DB_NAME, null
 
     companion object {
         const val DB_NAME = "jarvis_state.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
     }
 }

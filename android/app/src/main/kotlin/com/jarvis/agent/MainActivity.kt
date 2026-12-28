@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
                 ) { innerPadding ->
                     Box(modifier = Modifier.padding(innerPadding)) {
                         when (selectedTab) {
-                            JarvisTab.ASSISTANT -> AssistantScreen(app.engine, app.voiceEngine)
+                            JarvisTab.ASSISTANT -> AssistantScreen(app.engine, app.voiceEngine, app.sherpaVoice)
                             JarvisTab.CAPABILITIES -> CapabilitiesWorkflowsScreen(app.engine, app.workflowExecutor, app.database, app.sherpaVoice, app.virtualDisplayManager, app.pluginRegistry)
                             JarvisTab.MEMORY -> MemoryModelsScreen(app.database, app.engine, app.modelManager)
                             JarvisTab.DEV_CC -> DevCommandCentreScreen(app.engine, app.mcpServer, app.database)
