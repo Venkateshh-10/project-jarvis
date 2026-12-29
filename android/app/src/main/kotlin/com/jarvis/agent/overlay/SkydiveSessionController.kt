@@ -3,9 +3,12 @@ package com.jarvis.agent.overlay
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvis.agent.execution.UniversalExecutionEngine
+import com.jarvis.agent.intelligence.ModelManager
 import com.jarvis.agent.intelligence.NativeLlamaEngine
+import com.jarvis.agent.services.JarvisAccessibilityService
 import com.jarvis.agent.voice.SherpaVoiceEngine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,16 +42,26 @@ data class OverlaySnapshot(
     val sessionActive: Boolean = false
 )
 
+data class AssistantReadiness(
+    val micGranted: Boolean,
+    val overlayGranted: Boolean,
+    val accessibilityGranted: Boolean,
+    val voiceReady: Boolean,
+    val llmInstalled: Boolean,
+    val label: String,
+    val isReady: Boolean
+)
+
 /**
- * Single real-time session controller powering the Skydive-style One-Tap floating pill.
- * Connects directly to existing SherpaVoiceEngine + UniversalExecutionEngine + AgentLoop +
- * NativeLlamaEngine + WebIntelligence (zero parallel or mocked subsystems).
+ * Persistent Skydive-style session controller for JARVIS LIVE.
  *
- * Interaction contract:
- *  - Tap #1 on orb -> instant expand + live streaming English STT (no menus, no keyboard, no submit).
- *  - Interactive while working -> speaking a new instruction or "stop" interrupts mid-task.
- *  - Tap #2 on pill OR spoken "stop" -> immediate halt (<100ms silence + dispatch stop) -> collapse.
- *  - Natural completion -> speaks reply -> brief follow-up window -> closes mic & collapses.
+ * Key behavior (mandatory UX contract):
+ *  - Tap #1 on orb -> instant expand + live streaming English STT.
+ *  - Continuous listening ACROSS APPS and AFTER tasks finish ("Done • Listening...")
+ *    with NO auto-timeout!
+ *  - Only a second tap OR spoken "stop" / "cancel" / "abort" stops the session & collapses.
+ *  - Truthful readiness reporting (never claims "Ready" when permissions or voice assets are missing).
+ *  - Automatically lazy-loads installed Qwen2.5 weights so users never tap "Load".
  */
 class SkydiveSessionController(
     private val context: Context,
@@ -56,6 +69,7 @@ class SkydiveSessionController(
     private val sherpaVoice: SherpaVoiceEngine
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val modelManager = ModelManager(context)
 
     private val _state = MutableStateFlow(OverlaySnapshot())
     val state: StateFlow<OverlaySnapshot> = _state.asStateFlow()
@@ -64,7 +78,7 @@ class SkydiveSessionController(
     private var activeTaskJob: Job? = null
 
     @Volatile
-    private var autoCollapseJob: Job? = null
+    private var transientCollapseJob: Job? = null
 
     @Volatile
     private var stepObserverJob: Job? = null
@@ -78,12 +92,37 @@ class SkydiveSessionController(
     @Volatile
     private var prewarmed: Boolean = false
 
-    /** Pre-warms offline STT/TTS + instant ack cache WITHOUT opening the microphone. */
+    fun checkReadiness(): AssistantReadiness {
+        val mic = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val overlay = Settings.canDrawOverlays(context)
+        val a11y = JarvisAccessibilityService.instance != null
+        val voice = sherpaVoice.findSttDir() != null
+        val llmSpec = modelManager.catalog().firstOrNull()
+        val llm = llmSpec != null && modelManager.isInstalled(llmSpec)
+        val label = when {
+            !mic -> "Mic permission needed"
+            !overlay -> "Overlay permission needed"
+            !voice -> "Offline voice missing"
+            !a11y -> "App control off"
+            !llm -> "Ready • Basic offline"
+            else -> "Ready"
+        }
+        return AssistantReadiness(
+            micGranted = mic,
+            overlayGranted = overlay,
+            accessibilityGranted = a11y,
+            voiceReady = voice,
+            llmInstalled = llm,
+            label = label,
+            isReady = mic && overlay && voice
+        )
+    }
+
+    /** Pre-warms offline STT/TTS/ack cache and llama.so WITHOUT opening the microphone. */
     fun prewarmModelsIdle() {
         if (prewarmed) return
         prewarmed = true
         scope.launch {
-            // Touch NativeLlamaEngine off the stop hot path so emergency stop never pays cold dlopen cost.
             runCatching { NativeLlamaEngine.isNativeLibLoaded }
             if (sherpaVoice.findSttDir() != null) {
                 sherpaVoice.ensureRecognizerLoaded()
@@ -95,7 +134,7 @@ class SkydiveSessionController(
         }
     }
 
-    /** Primary orb/pill tap entrypoint: ONE TAP to start, SECOND TAP to stop & collapse. */
+    /** Primary orb/pill tap entrypoint: ONE TAP to start persistent listening, SECOND TAP to stop. */
     fun onOverlayTap(): OverlayPhase {
         val current = _state.value.phase
         return if (current == OverlayPhase.COLLAPSED || current == OverlayPhase.NEEDS_PERMISSION) {
@@ -107,7 +146,7 @@ class SkydiveSessionController(
     }
 
     fun startSession(): OverlayPhase {
-        autoCollapseJob?.cancel()
+        transientCollapseJob?.cancel()
         activeTaskJob?.cancel()
 
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
@@ -120,7 +159,7 @@ class SkydiveSessionController(
                 rmsLevel = 0f,
                 sessionActive = false
             )
-            scheduleCollapse(1600L)
+            scheduleTransientCollapse(1600L)
             return OverlayPhase.NEEDS_PERMISSION
         }
 
@@ -137,16 +176,15 @@ class SkydiveSessionController(
 
         startStepObserver()
 
-        // Ensure offline STT is ready; fast no-op when already pre-warmed.
         scope.launch {
             if (sherpaVoice.findSttDir() == null) {
                 _state.value = _state.value.copy(
                     phase = OverlayPhase.NEEDS_PERMISSION,
-                    statusText = "Install offline STT",
+                    statusText = "Download voice in Setup",
                     micOpen = false,
                     sessionActive = false
                 )
-                scheduleCollapse(1800L)
+                scheduleTransientCollapse(1800L)
                 return@launch
             }
             sherpaVoice.ensureRecognizerLoaded()
@@ -161,7 +199,7 @@ class SkydiveSessionController(
                         lastTapToListenMs = tapToListenMs,
                         micOpen = true
                     )
-                    engine.logEvent("INFO", "SKYDIVE", "One-tap listening ready in ${tapToListenMs}ms")
+                    engine.logEvent("INFO", "JARVIS_LIVE", "Tap-to-listening ready in ${tapToListenMs}ms")
                 },
                 onRms = { rms ->
                     val p = _state.value.phase
@@ -174,13 +212,11 @@ class SkydiveSessionController(
                         stopSession("spoken_stop_partial")
                         return@startLiveStreamingCapture
                     }
-                    // User began speaking mid-TTS or mid-task -> immediately silence TTS for natural barge-in!
                     if (_state.value.phase == OverlayPhase.SPEAKING) {
                         sherpaVoice.cancelSpeechOnly()
                         _state.value = _state.value.copy(phase = OverlayPhase.LISTENING)
                     }
                     if (_state.value.phase == OverlayPhase.LISTENING) {
-                        autoCollapseJob?.cancel()
                         _state.value = _state.value.copy(statusText = partial.take(64))
                     }
                 },
@@ -196,7 +232,7 @@ class SkydiveSessionController(
                         rmsLevel = 0f,
                         sessionActive = false
                     )
-                    scheduleCollapse(1600L)
+                    scheduleTransientCollapse(1600L)
                 }
             )
         }
@@ -204,8 +240,9 @@ class SkydiveSessionController(
     }
 
     /**
-     * Handles a recognized English transcript (also invoked directly by instrumentation tests
-     * to measure real end-to-end execution, barge-in replacement, and interruption).
+     * Handles a recognized English transcript continuously across apps.
+     * NEVER auto-collapses on completion: returns to LISTENING ("Done • Listening...")
+     * until the owner explicitly taps again or says "stop".
      */
     fun handleTranscript(rawTranscript: String) {
         val text = rawTranscript.trim()
@@ -216,13 +253,14 @@ class SkydiveSessionController(
             return
         }
 
-        // Barge-in / new instruction mid-task: cancel prior speech + LLM + coroutine cleanly.
-        autoCollapseJob?.cancel()
+        transientCollapseJob?.cancel()
         if (activeTaskJob?.isActive == true || _state.value.phase == OverlayPhase.SPEAKING) {
             sherpaVoice.cancelSpeechOnly()
-            NativeLlamaEngine.cancelGeneration()
+            if (NativeLlamaEngine.isModelLoaded()) {
+                NativeLlamaEngine.cancelGeneration()
+            }
             activeTaskJob?.cancel()
-            engine.logEvent("INFO", "SKYDIVE", "Interrupted prior turn for new instruction")
+            engine.logEvent("INFO", "JARVIS_LIVE", "Interrupted prior turn for new instruction")
         }
 
         if (engine.isStopped.value) engine.resetEmergencyStop()
@@ -238,7 +276,7 @@ class SkydiveSessionController(
 
         activeTaskJob = scope.launch {
             try {
-                // Fast cached audible ack only when running live voice (never delays L0 dispatch).
+                // Execute immediately via L0/L1 fast path (<20ms); lazy-load LLM only if escalated in UniversalExecutionEngine.
                 val receipt = engine.executeSmart(text)
                 if (!recordedFirstActionForTurn) {
                     val actionMs = (System.nanoTime() - lastFinalTranscriptAtNs) / 1_000_000L
@@ -258,7 +296,7 @@ class SkydiveSessionController(
 
                 _state.value = _state.value.copy(
                     phase = OverlayPhase.SPEAKING,
-                    statusText = spoken.take(48).ifBlank { "Done" },
+                    statusText = spoken.take(46).ifBlank { "Done" },
                     rmsLevel = 0.6f
                 )
 
@@ -269,47 +307,41 @@ class SkydiveSessionController(
 
                 if (_state.value.phase == OverlayPhase.STOPPED) return@launch
 
-                // Natural brief follow-up window before closing mic & collapsing orb to save battery.
-                if (_state.value.micOpen && !engine.isStopped.value) {
+                // PERSISTENT LISTENING (NO AUTO-TIMEOUT): stays active across apps until explicit STOP!
+                if (_state.value.sessionActive && !engine.isStopped.value) {
                     _state.value = _state.value.copy(
                         phase = OverlayPhase.LISTENING,
-                        statusText = "Anything else?",
+                        statusText = if (receipt.status == "AWAITING_CONFIRMATION") "Approval needed • Listening..." else "Done • Listening...",
                         rmsLevel = 0f
                     )
-                    scheduleCollapse(2_600L)
-                } else {
-                    collapseNow()
                 }
             } catch (_: CancellationException) {
-                // Replaced by a new instruction or stopped cleanly.
+                // Replaced by a new spoken instruction or explicit stop.
             } catch (ex: Exception) {
-                engine.logEvent("ERROR", "SKYDIVE", "Turn failed: ${ex.message}")
-                _state.value = _state.value.copy(
-                    phase = OverlayPhase.STOPPED,
-                    statusText = "Couldn't complete that",
-                    rmsLevel = 0f
-                )
-                scheduleCollapse(1_100L)
+                engine.logEvent("ERROR", "JARVIS_LIVE", "Turn failed: ${ex.message}")
+                if (_state.value.sessionActive && !engine.isStopped.value) {
+                    _state.value = _state.value.copy(
+                        phase = OverlayPhase.LISTENING,
+                        statusText = "Couldn't do that • Listening...",
+                        rmsLevel = 0f
+                    )
+                }
             }
         }
     }
 
-    /** Immediately stops mic, TTS, LLM inference, active task, and agent dispatch. */
+    /** Immediately stops mic, TTS, LLM inference, active task, and agent dispatch, then collapses. */
     fun stopSession(source: String = "manual"): Long {
         val t0 = System.nanoTime()
-        autoCollapseJob?.cancel()
+        transientCollapseJob?.cancel()
         activeTaskJob?.cancel()
         activeTaskJob = null
 
         val silenceMs = sherpaVoice.stopAll()
-        val tLlama = System.nanoTime()
         if (NativeLlamaEngine.isModelLoaded()) {
             NativeLlamaEngine.cancelGeneration()
         }
-        val llamaMs = (System.nanoTime() - tLlama) / 1_000_000L
-        val tEng = System.nanoTime()
         val cancelState = engine.triggerEmergencyStop(source)
-        val engMs = (System.nanoTime() - tEng) / 1_000_000L
         val interruptMs = (System.nanoTime() - t0) / 1_000_000L
 
         _state.value = _state.value.copy(
@@ -320,13 +352,13 @@ class SkydiveSessionController(
             lastInterruptMs = interruptMs,
             sessionActive = false
         )
-        engine.logEvent("WARN", "SKYDIVE", "Stopped ($source) in ${interruptMs}ms (silence=${silenceMs}ms, llama=${llamaMs}ms, engine=${engMs}ms, state=$cancelState)")
-        scheduleCollapse(480L)
+        engine.logEvent("WARN", "JARVIS_LIVE", "Stopped ($source) in ${interruptMs}ms (silence=${silenceMs}ms, state=$cancelState)")
+        scheduleTransientCollapse(460L)
         return interruptMs
     }
 
     fun collapseNow() {
-        autoCollapseJob?.cancel()
+        transientCollapseJob?.cancel()
         stepObserverJob?.cancel()
         sherpaVoice.stopAll()
         _state.value = _state.value.copy(
@@ -374,9 +406,9 @@ class SkydiveSessionController(
         }
     }
 
-    private fun scheduleCollapse(delayMs: Long) {
-        autoCollapseJob?.cancel()
-        autoCollapseJob = scope.launch {
+    private fun scheduleTransientCollapse(delayMs: Long) {
+        transientCollapseJob?.cancel()
+        transientCollapseJob = scope.launch {
             delay(delayMs)
             collapseNow()
         }

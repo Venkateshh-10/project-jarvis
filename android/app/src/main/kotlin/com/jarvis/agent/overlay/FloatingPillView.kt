@@ -16,12 +16,14 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Hardware-accelerated native Skydive-style floating orb <-> minimal pill View.
- * Design references: OpenSky (compact dark voice bar + live waveform, MIT) and
- * Freefall (collapsible capsule + unobtrusive edge docking, MIT).
+ * Hardware-accelerated JARVIS LIVE black-and-silver floating orb & persistent pill.
+ * Matches the mandatory design reference:
+ *  - Collapsed orb: 52dp brushed-silver concentric ring orb with crisp white mic icon.
+ *  - Expanded pill: compact obsidian glass pill docked cleanly at bottom, glowing green dot,
+ *    concise activity/status text ("Listening...", "Done • Listening..."), fine silver waveform.
  *
- * Zero dashboard, zero menus, zero extra buttons, zero keyboard, zero Compose overhead.
- * Stops its animation loop completely when COLLAPSED for ~0% idle battery/CPU usage.
+ * Zero dashboard, zero menus, zero buttons, zero keyboard, zero per-frame allocations.
+ * Animation loop stops completely when COLLAPSED (~0% idle battery/CPU usage).
  */
 class FloatingPillView(context: Context) : View(context) {
 
@@ -67,9 +69,11 @@ class FloatingPillView(context: Context) : View(context) {
     private var animating = false
     private var animPhaseRad = 0f
     private var lastFrameNs = 0L
-    private var cachedBgHeight = -1f
-    private var cachedBgExpanded = false
+
+    private var cachedH = -1f
+    private var cachedExpanded = false
     private var cachedBgShader: LinearGradient? = null
+    private var cachedRimShader: LinearGradient? = null
 
     private val density = context.resources.displayMetrics.density
     private fun dp(v: Float): Float = v * density
@@ -79,33 +83,33 @@ class FloatingPillView(context: Context) : View(context) {
 
     private val rect = RectF()
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
-    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        strokeCap = Paint.Cap.ROUND
-    }
+    private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val innerRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val wavePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val micPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+        color = 0xFFF3F5F8.toInt()
+    }
+    private val micFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0xFFF3F5F8.toInt()
     }
     private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = 0xFFE6EDF8.toInt()
-        textSize = sp(13f)
+        color = 0xFFF3F5F8.toInt()
+        textSize = sp(13.5f)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     }
 
-    private val orbSizePx = dp(48f).toInt()
-    private val pillHeightPx = dp(52f).toInt()
+    private val orbSizePx = dp(52f).toInt()
+    private val pillHeightPx = dp(48f).toInt()
     private val pillWidthPx = min(
-        dp(286f).toInt(),
-        (context.resources.displayMetrics.widthPixels * 0.84f).toInt()
+        dp(282f).toInt(),
+        (context.resources.displayMetrics.widthPixels * 0.80f).toInt()
     )
 
-    fun targetWidthPx(): Int = if (phase == OverlayPhase.COLLAPSED) orbSizePx else pillWidthPx
-    fun targetHeightPx(): Int = if (phase == OverlayPhase.COLLAPSED) orbSizePx else pillHeightPx
     fun orbSize(): Int = orbSizePx
     fun expandedWidth(): Int = pillWidthPx
     fun expandedHeight(): Int = pillHeightPx
@@ -128,75 +132,66 @@ class FloatingPillView(context: Context) : View(context) {
         postInvalidateOnAnimation()
     }
 
-    private fun accentColor(): Int = when (phase) {
-        OverlayPhase.COLLAPSED -> 0xFF00E5FF.toInt()
-        OverlayPhase.LISTENING -> 0xFF00E5FF.toInt()
-        OverlayPhase.THINKING -> 0xFFF59E0B.toInt()
-        OverlayPhase.ACTING -> 0xFF38BDF8.toInt()
-        OverlayPhase.SPEAKING -> 0xFF10B981.toInt()
+    private fun statusDotColor(): Int = when (phase) {
+        OverlayPhase.LISTENING, OverlayPhase.SPEAKING -> 0xFF22C55E.toInt()
+        OverlayPhase.ACTING -> 0xFFD0D6DE.toInt()
+        OverlayPhase.THINKING, OverlayPhase.NEEDS_PERMISSION -> 0xFFF59E0B.toInt()
         OverlayPhase.STOPPED -> 0xFFEF4444.toInt()
-        OverlayPhase.NEEDS_PERMISSION -> 0xFFF59E0B.toInt()
+        OverlayPhase.COLLAPSED -> 0xFF22C55E.toInt()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        val pad = dp(2.5f)
+        val pad = dp(2f)
         rect.set(pad, pad, w - pad, h - pad)
         val radius = rect.height() / 2f
-        val accent = accentColor()
 
-        // Advance continuous subtle phase ONLY when expanded (zero idle battery drain when collapsed).
         if (animating && phase != OverlayPhase.COLLAPSED) {
             val now = System.nanoTime()
             val dt = ((now - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
             lastFrameNs = now
             val speed = when (phase) {
-                OverlayPhase.LISTENING -> 6.8f
-                OverlayPhase.THINKING -> 5.0f
-                OverlayPhase.ACTING -> 7.6f
+                OverlayPhase.LISTENING -> 6.4f
                 OverlayPhase.SPEAKING -> 8.2f
-                else -> 3.0f
+                OverlayPhase.ACTING -> 7.2f
+                else -> 5.0f
             }
             animPhaseRad = (animPhaseRad + dt * speed) % 628.318f
         }
 
-        // Translucent dark obsidian glass capsule (cached shader = zero allocations per frame).
         val expandedLook = expandFraction >= 0.1f
-        if (cachedBgShader == null || cachedBgHeight != rect.height() || cachedBgExpanded != expandedLook) {
-            cachedBgHeight = rect.height()
-            cachedBgExpanded = expandedLook
+        if (cachedBgShader == null || cachedH != rect.height() || cachedExpanded != expandedLook) {
+            cachedH = rect.height()
+            cachedExpanded = expandedLook
             cachedBgShader = LinearGradient(
                 0f, rect.top, 0f, rect.bottom,
-                if (expandedLook) 0xF4111B2E.toInt() else 0xE8101929.toInt(),
-                if (expandedLook) 0xF0070B12.toInt() else 0xE0070B12.toInt(),
+                if (expandedLook) 0xF5191B20.toInt() else 0xF01C1F25.toInt(),
+                if (expandedLook) 0xF7090A0D.toInt() else 0xF208090B.toInt(),
+                Shader.TileMode.CLAMP
+            )
+            cachedRimShader = LinearGradient(
+                0f, rect.top, 0f, rect.bottom,
+                0xFFE6EAF0.toInt(),
+                0xFF555B65.toInt(),
                 Shader.TileMode.CLAMP
             )
         }
+
+        // Obsidian metallic glass capsule.
         bgPaint.shader = cachedBgShader
         canvas.drawRoundRect(rect, radius, radius, bgPaint)
 
-        // Soft outer glow halo when active.
-        if (expandFraction > 0.05f) {
-            glowPaint.color = (accent and 0x00FFFFFF) or 0x33000000
-            glowPaint.strokeWidth = dp(4f)
-            canvas.drawRoundRect(rect, radius, radius, glowPaint)
-        }
-
-        // Crisp accent rim.
-        borderPaint.color = if (expandFraction < 0.1f) {
-            (accent and 0x00FFFFFF) or 0xB8000000.toInt()
-        } else {
-            (accent and 0x00FFFFFF) or 0xCC000000.toInt()
-        }
-        borderPaint.strokeWidth = dp(if (expandFraction < 0.1f) 1.5f else 1.3f)
-        canvas.drawRoundRect(rect, radius, radius, borderPaint)
+        // Subtle brushed-silver specular outer bevel ring.
+        rimPaint.shader = cachedRimShader
+        rimPaint.strokeWidth = dp(if (expandedLook) 1.15f else 1.5f)
+        canvas.drawRoundRect(rect, radius, radius, rimPaint)
 
         if (expandFraction < 0.35f) {
-            drawCollapsedOrbGlyph(canvas, w / 2f, h / 2f, accent)
+            drawCollapsedSilverOrb(canvas, w / 2f, h / 2f, radius)
         } else {
-            drawExpandedPillContent(canvas, rect, accent)
+            drawExpandedPillContent(canvas, rect)
         }
 
         if (animating && phase != OverlayPhase.COLLAPSED) {
@@ -204,81 +199,78 @@ class FloatingPillView(context: Context) : View(context) {
         }
     }
 
-    private fun drawCollapsedOrbGlyph(canvas: Canvas, cx: Float, cy: Float, accent: Int) {
-        // Minimal concentric spark icon representing JARVIS (clean, calm, unobtrusive).
-        glyphPaint.color = accent
-        glyphPaint.strokeWidth = dp(1.8f)
-        val r = dp(10.5f)
-        canvas.drawCircle(cx, cy, r, glyphPaint)
+    private fun drawCollapsedSilverOrb(canvas: Canvas, cx: Float, cy: Float, outerR: Float) {
+        // Subtle inner concentric silver ring matching reference 01 TAP ONCE.
+        innerRimPaint.color = 0x44E6EAF0
+        innerRimPaint.strokeWidth = dp(1f)
+        canvas.drawCircle(cx, cy, outerR - dp(4.5f), innerRimPaint)
 
-        // Subtle inner wave dots (3 calm bars hinting voice readiness).
-        barPaint.color = 0xFFE6EDF8.toInt()
-        val bw = dp(2.2f)
-        val gap = dp(4.2f)
-        val heights = floatArrayOf(dp(5f), dp(10f), dp(5f))
-        for (i in 0..2) {
-            val bx = cx + (i - 1) * gap
-            val bh = heights[i]
-            canvas.drawRoundRect(bx - bw / 2f, cy - bh / 2f, bx + bw / 2f, cy + bh / 2f, bw / 2f, bw / 2f, barPaint)
-        }
+        // Crisp white minimal microphone vector glyph.
+        val capW = dp(6.4f)
+        val capH = dp(10.6f)
+        val capRect = RectF(cx - capW / 2f, cy - dp(8.4f), cx + capW / 2f, cy - dp(8.4f) + capH)
+        canvas.drawRoundRect(capRect, capW / 2f, capW / 2f, micFillPaint)
+
+        micPaint.strokeWidth = dp(1.75f)
+        val arcR = dp(6.2f)
+        val arcRect = RectF(cx - arcR, cy - dp(4.6f), cx + arcR, cy + dp(5.2f))
+        canvas.drawArc(arcRect, 0f, 180f, false, micPaint)
+        canvas.drawLine(cx, cy + dp(5.2f), cx, cy + dp(9.0f), micPaint)
+        canvas.drawLine(cx - dp(3.6f), cy + dp(9.0f), cx + dp(3.6f), cy + dp(9.0f), micPaint)
     }
 
-    private fun drawExpandedPillContent(canvas: Canvas, bounds: RectF, accent: Int) {
+    private fun drawExpandedPillContent(canvas: Canvas, bounds: RectF) {
         val alpha = ((expandFraction - 0.35f) / 0.65f).coerceIn(0f, 1f)
         val alphaByte = (alpha * 255).toInt()
         val cy = bounds.centerY()
+        val dotColor = statusDotColor()
 
-        // Left: animated live state dot + subtle mic privacy ring when microphone is open.
-        val dotX = bounds.left + dp(20f)
+        // Left: glowing status dot (green = listening / ready across apps).
+        val dotX = bounds.left + dp(19f)
         val pulse = 0.5f + 0.5f * sin(animPhaseRad)
         if (micOpen || phase == OverlayPhase.SPEAKING || phase == OverlayPhase.ACTING) {
-            dotPaint.color = (accent and 0x00FFFFFF) or (((0.20f + 0.25f * pulse) * alphaByte).toInt() shl 24)
-            canvas.drawCircle(dotX, cy, dp(8.5f + 2.5f * pulse), dotPaint)
+            dotPaint.color = (dotColor and 0x00FFFFFF) or (((0.20f + 0.25f * pulse) * alphaByte).toInt() shl 24)
+            canvas.drawCircle(dotX, cy, dp(7.6f + 2.0f * pulse), dotPaint)
         }
-        dotPaint.color = (accent and 0x00FFFFFF) or (alphaByte shl 24)
-        canvas.drawCircle(dotX, cy, dp(4.5f), dotPaint)
+        dotPaint.color = (dotColor and 0x00FFFFFF) or (alphaByte shl 24)
+        canvas.drawCircle(dotX, cy, dp(4.3f), dotPaint)
 
-        // Next: sleek compact animated waveform (12 rounded bars driven by real RMS).
-        val waveStartX = dotX + dp(16f)
-        val barCount = 12
-        val barW = dp(2.3f)
-        val barGap = dp(4.4f)
-        val waveWidth = (barCount - 1) * barGap + barW
+        // Right: crisp 18-bar fine silver/white vertical waveform matching Image 2.
+        val barCount = 18
+        val barW = dp(1.55f)
+        val barGap = dp(3.4f)
+        val waveTotalW = (barCount - 1) * barGap + barW
+        val waveStartX = bounds.right - dp(16f) - waveTotalW
         val maxBarH = dp(20f)
-        val minBarH = dp(3.5f)
-        barPaint.color = (accent and 0x00FFFFFF) or ((0.92f * alphaByte).toInt() shl 24)
+        val minBarH = dp(2.4f)
+        val waveBaseColor = if (phase == OverlayPhase.STOPPED) 0xFFEF4444.toInt() else 0xFFEAEFF5.toInt()
+        wavePaint.color = (waveBaseColor and 0x00FFFFFF) or ((0.92f * alphaByte).toInt() shl 24)
+
         for (i in 0 until barCount) {
-            val envelope = 1f - abs((i - (barCount - 1) / 2f) / ((barCount - 1) / 2f)) * 0.45f
-            val waveVal = when (phase) {
+            val norm = (i - (barCount - 1) / 2f) / ((barCount - 1) / 2f)
+            val env = (1f - norm * norm * 0.68f).coerceAtLeast(0.22f)
+            val wVal = when (phase) {
                 OverlayPhase.LISTENING -> {
-                    val live = (0.18f + 0.82f * rmsLevel)
-                    (0.22f + 0.78f * abs(sin(animPhaseRad + i * 0.55f)) * live) * envelope
+                    val live = 0.26f + 0.74f * rmsLevel
+                    (0.14f + 0.86f * abs(sin(animPhaseRad * 1.1f + i * 0.72f)) * live) * env
                 }
-                OverlayPhase.SPEAKING -> (0.30f + 0.70f * abs(sin(animPhaseRad * 1.1f + i * 0.65f))) * envelope
-                OverlayPhase.ACTING, OverlayPhase.THINKING -> (0.20f + 0.45f * abs(sin(animPhaseRad * 0.8f + i * 0.5f))) * envelope
-                OverlayPhase.STOPPED -> 0.14f
+                OverlayPhase.SPEAKING -> (0.28f + 0.72f * abs(sin(animPhaseRad * 1.25f + i * 0.85f))) * env
+                OverlayPhase.ACTING, OverlayPhase.THINKING -> (0.18f + 0.42f * abs(sin(animPhaseRad * 0.85f + i * 0.6f))) * env
+                OverlayPhase.STOPPED -> 0.12f
                 else -> 0.18f
             }
-            val bh = minBarH + (maxBarH - minBarH) * waveVal.coerceIn(0f, 1f)
+            val bh = minBarH + (maxBarH - minBarH) * wVal.coerceIn(0f, 1f)
             val bx = waveStartX + i * barGap
-            canvas.drawRoundRect(bx, cy - bh / 2f, bx + barW, cy + bh / 2f, barW / 2f, barW / 2f, barPaint)
+            canvas.drawRoundRect(bx, cy - bh / 2f, bx + barW, cy + bh / 2f, barW / 2f, barW / 2f, wavePaint)
         }
 
-        // Right-middle: single crisp concise status/transcript line.
-        val textStartX = waveStartX + waveWidth + dp(12f)
-        val stopHintReserve = dp(24f)
-        val availTextW = (bounds.right - stopHintReserve - textStartX).coerceAtLeast(dp(40f))
+        // Middle-left: crisp concise single-line label ("Listening...", "Done • Listening...").
+        val textStartX = dotX + dp(14f)
+        val availTextW = (waveStartX - dp(12f) - textStartX).coerceAtLeast(dp(40f))
         labelPaint.alpha = alphaByte
         val ellipsized = TextUtils.ellipsize(statusLine, labelPaint, availTextW, TextUtils.TruncateAt.END)
         val fm = labelPaint.fontMetrics
         val baseline = cy - (fm.ascent + fm.descent) / 2f
         canvas.drawText(ellipsized, 0, ellipsized.length, textStartX, baseline, labelPaint)
-
-        // Far right: ultra-subtle stop square indicator (whole pill is the stop tap target).
-        val sx = bounds.right - dp(15f)
-        val sHalf = dp(4f)
-        barPaint.color = (if (phase == OverlayPhase.STOPPED) 0xFFEF4444.toInt() else 0xFF94A3B8.toInt())
-        barPaint.alpha = (alphaByte * 0.85f).toInt()
-        canvas.drawRoundRect(sx - sHalf, cy - sHalf, sx + sHalf, cy + sHalf, dp(1.5f), dp(1.5f), barPaint)
     }
 }

@@ -12,6 +12,7 @@ import com.jarvis.agent.core.PowerMode
 import com.jarvis.agent.core.RustBridge
 import com.jarvis.agent.data.JarvisDatabase
 import com.jarvis.agent.intelligence.IntelligenceRouter
+import com.jarvis.agent.intelligence.ModelManager
 import com.jarvis.agent.intelligence.NativeLlamaEngine
 import com.jarvis.agent.web.WebSource
 import kotlinx.coroutines.flow.MutableStateFlow

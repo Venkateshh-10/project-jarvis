@@ -6,7 +6,7 @@ All numbers below were **actually measured on 2026-12-28** on `emulator-5554` (A
 
 | Artifact | Size | Details | SHA-256 |
 | --- | --- | --- | --- |
-| `app-debug.apk` | 133 MB | Skydive One-Tap floating orb & pill (`FloatingHudService`, `FloatingPillView`, `SkydiveSessionController`, `SkydiveTextUtils`) + Rust L0/Policy + `AppResolver` + `ToolSchemaRegistry` + `SubgoalTracker` + `Qwen2.5-0.5B` default (`1.5B` cataloged) + Sherpa-ONNX 2.0.4 (AEC/NS) + concurrent `WebIntelligence` + `LocalMcpServer` | `b5641562d895a0b8632b1b062919f336ac6fdec4503983649250df4cdde7015d` |
+| `app-debug.apk` | 134 MB | **JARVIS LIVE** black-and-silver Home/Setup/Settings + `VoiceModelProvisioner` (verified resumable HTTP 200 downloads + zip-slip-safe KWS `.tar.bz2`) + persistent bottom-anchored floating pill (`"Done • Listening..."`, no timeout) + brushed-silver edge mic orb + pure OLED `#000000` splash & icon + Rust L0/Policy + `AppResolver` + `ToolSchemaRegistry` + `SubgoalTracker` + `Qwen2.5-0.5B` default (`1.5B` cataloged) + Sherpa-ONNX 2.0.4 (AEC/NS) + concurrent `WebIntelligence` + `LocalMcpServer` | `88b201cf863b8bf78997453bba3e79fcab6dd3a2af4c72bc40d549a830d35263` |
 | `libjarvis_core.so` | 720 KB | Rust `aarch64-linux-android`, API 28, LTO, `0x4000` (16 KB) aligned | `4f4f1907d138f7c6970c89d65e49e93c9475dcaa4b595c3636854de4d4c00893` |
 | `libjarvis_llama.so` | 7.0 MB | `ggml-org/llama.cpp` `b13742` + `ggml_abort_callback`, `0x4000` (16 KB) aligned | `a784cd99504e08c3cd0827c3624508352d4aa287f26d551727fcfaaddfcda5fb` |
 
@@ -145,26 +145,22 @@ Both runners send **natural-language requests directly to `LocalMcpServer` (`age
 - `KWS_SWEEP`: `5/6` TP, `0/5` FP on `▁HE Y ▁JA R VI S :2.0 #0.10` (`KWS_HEY_JARVIS_POS=23 ms`, `KWS_REAL_HUMAN_POS=60 ms`)
 - `AndroidRuntime:E`: empty (0 crashes)
 
-## Skydive-Style One-Tap Floating Assistant (`JarvisSkydiveOverlayTest`, `1/1 PASS` in `4.869–5.664 s`)
+## JARVIS LIVE Black-and-Silver Persistent Overlay (`JarvisSkydiveOverlayTest`, `1/1 PASS` in `13.073 s`)
 
-Design references reviewed (MIT-licensed, zero verbatim code copied, zero extra dependencies added):
-- `saadkamal/opensky` (MIT) — compact dark voice bar + live waveform + minimal status
-- `walidboulanouar/freefall` (MIT) — safety/confirmation gates + instant kill switch
-- `colonelpanic8/freefall` (MIT) — collapsible Android floating capsule + edge docking
+Design references: mandatory uploaded `JARVIS LIVE` Home/Setup/Settings & Overlay-first mockups + MIT-licensed references (`saadkamal/opensky`, `walidboulanouar/freefall`, `colonelpanic8/freefall`).
 
-| Metric | Measured Result (`jarvis-api35`, APK `b5641562…015d`) |
+| Metric | Measured Result (`jarvis-api35`, APK `88b201cf…5263`) |
 | --- | ---: |
-| Cold idle state (collapsed `48 dp` orb) | Mic **OFF** (`dumpsys audio` confirmed), animation loop **stopped** (`0` redraws/sec) |
-| One-tap → `LISTENING` (`AudioRecord` + AEC/NS + Zipformer STT) | **`59 ms`** (`wallMs=142 ms`; first cold boot `245 ms`) |
-| Second-tap interrupt (silence + cancel + `STOPPED`) | **`44 ms`** *(warm `7 ms`; cold `dlopen` bug fixed from `428 ms`)* |
-| Spoken `"stop"` interrupt (partial/final) | **`4 ms`** *(warm `0 ms`)* |
-| Fast action (`Check battery status`) | **`17 ms`** |
-| Multi-app navigation (`Settings` → `Files`) | **`17 ms` / `114 ms`** |
-| `ACTION_HIDE` immediate teardown | Overlay detached + service stopped immediately |
-| Visual overlay check | Rendered cleanly over Home & Files (zero obstruction, native Android green mic indicator only while listening). Android 12+ hides all non-system `TYPE_APPLICATION_OVERLAY` windows over `com.android.settings` by OS security policy (`HIDE_NON_SYSTEM_OVERLAY_WINDOWS`). |
-
-*(Regression suite on APK `b5641562…015d`: `JarvisSkydiveOverlayTest` **1/1**, `JarvisInstrumentedTest` **11/11 (`15.873 s`)**, `JarvisAgentAndWebTest` **4/4**, `testDebugUnitTest` incl. `SkydiveTextUtilsTest` & `AgentVerificationTest` **PASS**, `AndroidRuntime:E` empty.)*
+| Cold idle state (collapsed `52 dp` silver mic orb) | Mic **OFF**, animation loop **stopped** (`0` redraws/sec) |
+| One-tap → `LISTENING` (`AudioRecord` + AEC/NS + Zipformer STT) | **`77 ms`** (`wallMs=173 ms`) |
+| First action (`Check battery status`, L0 fast path) | **`126 ms`** *(down from `5,504 ms` after moving lazy LLM load into `AgentLoop`)* |
+| Post-task persistence (3.2 s wait after speech finished) | **`phase=LISTENING`, `"Done • Listening..."`, `active=true` (NO auto-timeout)** |
+| Second-tap interrupt (silence + cancel + `STOPPED`) | **`0 ms`** |
+| Spoken `"stop"` interrupt (partial/final) | **`0 ms`** |
+| Multi-app navigation (`Settings` → `Files`) | **`199 ms` / `261 ms`** |
+| Verified offline provisioning (`VoiceModelProvisioner`) | Direct HTTP 200 URLs + SHA-256 checksums for STT (`en-20M int8`), VITS-LJS TTS, KWS (`kws.tar.bz2`, Apache Commons Compress zip-slip-safe extractor), & `Qwen2.5-0.5B` |
+| Visual reference check | Verified via emulator screenshots: `01 HOME` (OLED black, glowing concentric silver mic orb, gear icon), `02 FIRST-TIME SETUP` (`Let’s get you ready`, 4 glass cards, brushed-silver `Continue`), `03 SETTINGS` (`Offline intelligence • Ready`, `Advanced tools`), silver edge mic orb, and persistent bottom pill over Home, Settings & Calculator |
 
 ## Real-Device Benchmarks Remaining (Cannot Be Measured on Emulator)
 
-1. Physical **Redmi Note 14 Pro+ 5G** (not yet connected via ADB): live mic tap-to-listening, real-room `"stop"` & barge-in accuracy, Bluetooth SCO routing, HyperOS overlay/autostart permissions, Snapdragon 7s Gen 3 GPU/NPU probe, battery drain & thermal soak, and real multi-app execution.
+1. Physical **Redmi Note 14 Pro+ 5G (Android 16 / HyperOS 3)** — **NOT connected** (`adb devices -l` empty): fresh-install setup, live mic continuous English conversation, real-room `"stop"` / barge-in, app switching, real text editing, Calculator, authorized messaging, accessibility-loss recovery, HyperOS overlay/autostart permissions, memory, battery drain, and thermal soak.

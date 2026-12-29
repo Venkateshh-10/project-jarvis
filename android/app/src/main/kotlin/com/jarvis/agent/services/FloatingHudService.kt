@@ -35,13 +35,11 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Skydive-style persistent floating JARVIS orb & minimal expanding voice pill.
- *
- * - Idle state: small 48dp edge-docked orb (mic OFF, animation OFF, ~0% battery drain).
- * - Tap #1: smoothly morphs into floating pill + starts live streaming English STT immediately.
- * - While working: stays interactive over the current app so user can speak follow-ups or "stop".
- * - Tap #2 or spoken "stop": halts audio/LLM/agent immediately and collapses back to edge orb.
- * - Never steals keyboard focus (FLAG_NOT_FOCUSABLE) and dims/passes touches during A11y taps.
+ * JARVIS LIVE overlay-first foreground service matching the mandatory design reference:
+ *  - Idle: discreet 52dp metallic-silver circular mic orb docked on screen edge (mic OFF).
+ *  - Tap #1: morphs smoothly to a compact black-and-silver floating pill docked cleanly near
+ *    the bottom (above gesture nav bar) and stays persistently listening across apps.
+ *  - Tap #2 or spoken "stop": halts immediately and collapses back to the edge orb.
  */
 class FloatingHudService : Service() {
 
@@ -51,6 +49,7 @@ class FloatingHudService : Service() {
     private var layoutParams: WindowManager.LayoutParams? = null
     private var currentAnimator: ValueAnimator? = null
     private var dockedRight: Boolean = true
+    private var orbDockY: Int = -1
     private var lastMicFgs: Boolean = false
 
     override fun onCreate() {
@@ -58,15 +57,13 @@ class FloatingHudService : Service() {
         instance = this
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Jarvis Floating Assistant", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "JARVIS Live Overlay", NotificationManager.IMPORTANCE_LOW)
         )
-        startOrUpdateForeground(micActive = false, status = "Tap orb to talk • Mic off")
+        startOrUpdateForeground(micActive = false, status = "Ready • Tap orb to talk")
         _running.value = true
 
         val app = application as? JarvisApp ?: return
-        // Pre-warm STT/TTS/ack cache lazily with microphone CLOSED for instant first-tap latency.
         app.skydiveController.prewarmModelsIdle()
-
         ensureOverlayAttached()
         observeSession(app)
     }
@@ -89,9 +86,7 @@ class FloatingHudService : Service() {
                 ensureOverlayAttached()
                 app.skydiveController.startSession()
             }
-            else -> {
-                ensureOverlayAttached()
-            }
+            else -> ensureOverlayAttached()
         }
         return START_STICKY
     }
@@ -151,13 +146,13 @@ class FloatingHudService : Service() {
             val shouldExpand = snap.phase != OverlayPhase.COLLAPSED
             animateMorph(expand = shouldExpand)
             val notifText = when (snap.phase) {
-                OverlayPhase.COLLAPSED -> "Tap orb to talk • Mic off"
-                OverlayPhase.LISTENING -> "Listening offline (tap pill or say stop)"
+                OverlayPhase.COLLAPSED -> "Ready • Tap orb to talk"
+                OverlayPhase.LISTENING -> snap.statusText.ifBlank { "Listening..." }
                 OverlayPhase.THINKING -> "Thinking..."
                 OverlayPhase.ACTING -> snap.statusText.ifBlank { "Working..." }
                 OverlayPhase.SPEAKING -> "Responding..."
                 OverlayPhase.STOPPED -> "Stopped"
-                OverlayPhase.NEEDS_PERMISSION -> snap.statusText.ifBlank { "Permission needed" }
+                OverlayPhase.NEEDS_PERMISSION -> snap.statusText.ifBlank { "Setup needed" }
             }
             startOrUpdateForeground(micActive = snap.micOpen, status = notifText)
         }
@@ -174,7 +169,7 @@ class FloatingHudService : Service() {
         val view = FloatingPillView(this)
         val dm = resources.displayMetrics
         val margin = (10 * dm.density).toInt()
-        val initialY = (dm.heightPixels * 0.30f).toInt().coerceIn(topSafeInset(), bottomSafeMaxY(view.orbSize()))
+        orbDockY = (dm.heightPixels * 0.36f).toInt().coerceIn(topSafeInset(), bottomSafeMaxY(view.orbSize()))
         val initialX = dm.widthPixels - view.orbSize() - margin
 
         val lp = WindowManager.LayoutParams(
@@ -188,7 +183,7 @@ class FloatingHudService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = initialX
-            y = initialY
+            y = orbDockY
         }
 
         attachTouchAndDrag(view, lp, wm)
@@ -236,6 +231,7 @@ class FloatingHudService : Service() {
                         val dm = resources.displayMetrics
                         lp.x = (startX + dx.toInt()).coerceIn(0, (dm.widthPixels - lp.width).coerceAtLeast(0))
                         lp.y = (startY + dy.toInt()).coerceIn(topSafeInset(), bottomSafeMaxY(lp.height))
+                        if (view.phase == OverlayPhase.COLLAPSED) orbDockY = lp.y
                         runCatching { wm.updateViewLayout(view, lp) }
                     }
                     true
@@ -249,7 +245,7 @@ class FloatingHudService : Service() {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                             })
                         }
-                    } else {
+                    } else if (view.phase == OverlayPhase.COLLAPSED) {
                         snapToNearestEdge(view, lp, wm)
                     }
                     true
@@ -265,8 +261,7 @@ class FloatingHudService : Service() {
         val midX = lp.x + lp.width / 2
         dockedRight = midX >= dm.widthPixels / 2
         val targetX = if (dockedRight) (dm.widthPixels - lp.width - margin).coerceAtLeast(margin) else margin
-        val fromX = lp.x
-        ValueAnimator.ofInt(fromX, targetX).apply {
+        ValueAnimator.ofInt(lp.x, targetX).apply {
             duration = 180L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
@@ -288,38 +283,44 @@ class FloatingHudService : Service() {
         val endFrac = if (expand) 1f else 0f
         if (abs(startFrac - endFrac) < 0.01f) return
 
+        val orbX = if (dockedRight) (dm.widthPixels - view.orbSize() - margin) else margin
+        val pillX = (dm.widthPixels - view.expandedWidth()) / 2
+        // Expanded pill sits cleanly above the bottom gesture bar (mandatory Image 2 layout).
+        val pillY = (dm.heightPixels - view.expandedHeight() - (54 * dm.density).toInt())
+            .coerceIn(topSafeInset(), dm.heightPixels - view.expandedHeight() - margin)
+
+        val fromX = lp.x
+        val fromY = lp.y
+        val toX = if (expand) pillX else orbX
+        val toY = if (expand) pillY else orbDockY.coerceIn(topSafeInset(), bottomSafeMaxY(view.orbSize()))
+
         currentAnimator?.cancel()
         currentAnimator = ValueAnimator.ofFloat(startFrac, endFrac).apply {
-            duration = if (expand) 210L else 190L
+            duration = if (expand) 230L else 200L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 val f = anim.animatedValue as Float
-                view.expandFraction = f
-                val newW = (view.orbSize() + (view.expandedWidth() - view.orbSize()) * f).toInt()
-                val newH = (view.orbSize() + (view.expandedHeight() - view.orbSize()) * f).toInt()
-                lp.width = newW
-                lp.height = newH
-                lp.x = if (expand) {
-                    // Gently center expanded pill near top-center/current side so nothing feels cramped.
-                    val centeredX = (dm.widthPixels - newW) / 2
-                    val sideX = if (dockedRight) (dm.widthPixels - newW - margin) else margin
-                    (sideX + (centeredX - sideX) * f).toInt().coerceIn(margin, (dm.widthPixels - newW - margin).coerceAtLeast(margin))
+                val t = if (expand) {
+                    ((f - startFrac) / (endFrac - startFrac).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
                 } else {
-                    val sideX = if (dockedRight) (dm.widthPixels - newW - margin) else margin
-                    sideX.coerceIn(margin, (dm.widthPixels - newW - margin).coerceAtLeast(margin))
+                    ((startFrac - f) / (startFrac - endFrac).coerceAtLeast(0.001f)).coerceIn(0f, 1f)
                 }
-                lp.y = lp.y.coerceIn(topSafeInset(), bottomSafeMaxY(newH))
+                view.expandFraction = f
+                lp.width = (view.orbSize() + (view.expandedWidth() - view.orbSize()) * f).toInt()
+                lp.height = (view.orbSize() + (view.expandedHeight() - view.orbSize()) * f).toInt()
+                lp.x = (fromX + (toX - fromX) * t).toInt().coerceIn(margin, (dm.widthPixels - lp.width - margin).coerceAtLeast(margin))
+                lp.y = (fromY + (toY - fromY) * t).toInt().coerceIn(topSafeInset(), dm.heightPixels - lp.height - margin)
                 runCatching { wm.updateViewLayout(view, lp) }
             }
             start()
         }
     }
 
-    private fun topSafeInset(): Int = (52 * resources.displayMetrics.density).toInt()
+    private fun topSafeInset(): Int = (44 * resources.displayMetrics.density).toInt()
 
     private fun bottomSafeMaxY(viewHeight: Int): Int {
         val dm = resources.displayMetrics
-        val bottomMargin = (110 * dm.density).toInt()
+        val bottomMargin = (96 * dm.density).toInt()
         return (dm.heightPixels - bottomMargin - viewHeight).coerceAtLeast(topSafeInset())
     }
 
@@ -330,7 +331,6 @@ class FloatingHudService : Service() {
             return
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Upgrade FGS type to microphone ONLY while actively capturing audio.
             val desiredType = if (micActive) {
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             } else {
@@ -339,7 +339,6 @@ class FloatingHudService : Service() {
             runCatching {
                 startForeground(NOTIF_ID, notif, desiredType)
             }.onFailure {
-                // Graceful fallback if OS refuses background FGS type upgrade (still shows notification).
                 runCatching { startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
             }
             lastMicFgs = micActive
@@ -359,12 +358,12 @@ class FloatingHudService : Service() {
             this, 3, Intent(this, FloatingHudService::class.java).setAction(ACTION_HIDE), PendingIntent.FLAG_IMMUTABLE
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle("Project Jarvis")
+            .setContentTitle("JARVIS")
             .setContentText(status)
             .setSmallIcon(R.drawable.ic_jarvis_launcher)
             .setContentIntent(openPi)
             .addAction(Notification.Action.Builder(null, "STOP", stopPi).build())
-            .addAction(Notification.Action.Builder(null, "HIDE ORB", hidePi).build())
+            .addAction(Notification.Action.Builder(null, "HIDE", hidePi).build())
             .setOngoing(true)
             .build()
     }

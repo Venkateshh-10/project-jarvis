@@ -134,6 +134,16 @@ class AgentLoop(
 
         // 2. Real On-Device LLM (`llama.cpp`) OR Opt-in Cloud Reasoning ReAct loop.
         val tracker = SubgoalTracker(userGoal)
+        if (!NativeLlamaEngine.isModelLoaded() && intelligenceMode != IntelligenceMode.ONLINE) {
+            val defaultSpec = modelManager.catalog().firstOrNull()
+            if (defaultSpec != null && modelManager.isInstalled(defaultSpec)) {
+                val f = modelManager.localFileFor(defaultSpec)
+                val tLazy = System.currentTimeMillis()
+                if (NativeLlamaEngine.loadModel(f.absolutePath, nCtx = 1024, nThreads = 4)) {
+                    emit("OBSERVE", "Auto-loaded ${defaultSpec.id} (${System.currentTimeMillis() - tLazy}ms)")
+                }
+            }
+        }
         val hasLocalLlmInitially = NativeLlamaEngine.isModelLoaded()
         val hasCloud = intelligenceMode.allowCloudLlm() &&
             IntelligenceRouter.cloudGatewayEnabled &&

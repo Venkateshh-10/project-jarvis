@@ -5,33 +5,56 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-object JarvisColors {
-    val Void = Color(0xFF070B12)
-    val Surface = Color(0xFF0E1524)
-    val SurfaceElevated = Color(0xFF141E32)
-    val Border = Color(0xFF1E2D4A)
-    val Cyan = Color(0xFF00E5FF)
-    val Emerald = Color(0xFF10B981)
+/**
+ * Primary JARVIS LIVE pure OLED black-and-silver design palette (mandatory design reference).
+ */
+object JarvisLiveColors {
+    val Black = Color(0xFF000000)
+    val Surface = Color(0xFF0D0F12)
+    val Card = Color(0xFF121418)
+    val CardElevated = Color(0xFF1A1D23)
+    val Hairline = Color(0xFF23262C)
+    val CardBorder = Color(0xFF2E323A)
+    val SilverBright = Color(0xFFF3F5F8)
+    val Silver = Color(0xFFD0D6DE)
+    val SilverMuted = Color(0xFF8E95A0)
+    val SilverDim = Color(0xFF5A606A)
+    val ReadyGreen = Color(0xFF22C55E)
     val Amber = Color(0xFFF59E0B)
     val Crimson = Color(0xFFEF4444)
-    val CrimsonDark = Color(0xFF450A0A)
-    val TextPrimary = Color(0xFFE2E8F0)
-    val TextSecondary = Color(0xFF94A3B8)
+    val ButtonTextDark = Color(0xFF0A0B0D)
+}
+
+/**
+ * Retained aliases so existing Advanced tools / DevCC screens continue compiling cleanly.
+ */
+object JarvisColors {
+    val Void = JarvisLiveColors.Black
+    val Surface = JarvisLiveColors.Surface
+    val SurfaceElevated = JarvisLiveColors.CardElevated
+    val Border = JarvisLiveColors.Hairline
+    val Cyan = JarvisLiveColors.SilverBright
+    val Emerald = JarvisLiveColors.ReadyGreen
+    val Amber = JarvisLiveColors.Amber
+    val Crimson = JarvisLiveColors.Crimson
+    val CrimsonDark = Color(0xFF2A0C0C)
+    val TextPrimary = JarvisLiveColors.SilverBright
+    val TextSecondary = JarvisLiveColors.SilverMuted
 }
 
 private val JarvisColorScheme = darkColorScheme(
-    primary = JarvisColors.Cyan,
-    onPrimary = JarvisColors.Void,
-    secondary = JarvisColors.Emerald,
-    tertiary = JarvisColors.Amber,
-    background = JarvisColors.Void,
-    surface = JarvisColors.Surface,
-    surfaceVariant = JarvisColors.SurfaceElevated,
-    onBackground = JarvisColors.TextPrimary,
-    onSurface = JarvisColors.TextPrimary,
-    onSurfaceVariant = JarvisColors.TextSecondary,
-    error = JarvisColors.Crimson,
-    outline = JarvisColors.Border
+    primary = JarvisLiveColors.SilverBright,
+    onPrimary = JarvisLiveColors.ButtonTextDark,
+    secondary = JarvisLiveColors.ReadyGreen,
+    tertiary = JarvisLiveColors.Silver,
+    background = JarvisLiveColors.Black,
+    surface = JarvisLiveColors.Surface,
+    surfaceVariant = JarvisLiveColors.Card,
+    onBackground = JarvisLiveColors.SilverBright,
+    onSurface = JarvisLiveColors.SilverBright,
+    onSurfaceVariant = JarvisLiveColors.SilverMuted,
+    error = JarvisLiveColors.Crimson,
+    outline = JarvisLiveColors.CardBorder
 )
 
 @Composable
